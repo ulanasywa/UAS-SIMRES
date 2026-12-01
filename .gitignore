@@ -1,0 +1,28 @@
+# dependencies & build output
+node_modules/
+dist/
+src-tauri/target/
+target/
+app/*.exe
+app/*.dll
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# tooling / local
+.toolchain/
+.myide-trash/
+plots/
+
+# office temp files
+~$*
+*.tmp
+
+# os
+Thumbs.db
+desktop.ini
+.DS_Store

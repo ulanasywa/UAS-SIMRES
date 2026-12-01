@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Kemampuan dasar jendela utama",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

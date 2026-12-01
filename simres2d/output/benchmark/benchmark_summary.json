@@ -1,0 +1,27 @@
+{
+  "B1": {
+    "max_error_pct": 0.4986474067223948,
+    "pass": true,
+    "n_points": 16,
+    "data": "kasus verifikasi sintetis (data asisten belum tersedia)"
+  },
+  "B2": {
+    "n_unknown": 75,
+    "pattern_asym_entries": 0,
+    "pattern_symmetric": true,
+    "eta_P_reflection": 0.0,
+    "eta_P_pass": true,
+    "eta_T_transpose": 1.2366163629328306,
+    "eta_T_note": "diagnostik; Jacobian multifasa umumnya nonsimetris",
+    "pass": true
+  },
+  "B3": {
+    "max_eta_r": 2.3081282684549717e-11,
+    "mean_newton_iter": 2.0,
+    "max_newton_iter": 2,
+    "max_E_o_pct": 4.773020758202101e-10,
+    "max_E_w_pct": 1.746362202045954e-12,
+    "max_E_g_pct": 2.170028817111939e-09,
+    "pass": true
+  }
+}
