@@ -195,18 +195,54 @@ Kode lengkap, kontrak fungsi M1 sampai M23, dan penjelasan tiap modul ada di
 
 ## 10. Versi desktop
 
-Model yang sama sudah dibungkus menjadi aplikasi desktop **Tauri 2 + React + Rust** di
-`simres-desktop/`. Mesin simulasi diport penuh ke Rust (tanpa Python saat runtime),
-dengan Jacobian berwarna 27 warna dan solver LU pita. Hasil 5 x 5 dan 25 x 25 identik
-dengan model Python, sedangkan waktu run 25 x 25 turun dari sekitar 88 detik menjadi
-3,2 detik.
+Model dibungkus menjadi aplikasi desktop **Tauri 2 + React** di `simres-desktop/`. Sejak
+versi ini, perhitungan dilakukan oleh paket Python `simres_py/`: command `run_simulation`
+di Tauri (`pyengine.rs`) menjalankan `python -m simres_py --stdio` (JSON masuk lewat stdin,
+JSON hasil lewat stdout). `sim.rs` tidak lagi dipakai. Dengan begitu fitur baru (lebih dari
+dua sumur, solver linear GMRES dan BiCGSTAB) cukup ditambahkan di Python.
 
-Aplikasi siap pakai ada di `simres-desktop/app/SimRes2D.exe`, dengan panel parameter,
-peta p dan saturasi, grafik produksi, riwayat residual, dan log Newton. Tampilan 3D
-memakai Three.js: blok reservoir dengan permukaan p/So/Sw/Sg berwarna, dinding samping
-bergradasi, grid sel, dan sumur vertikal. Playback waktu bersifat manual, berhenti di
-akhir tanpa loop, dan warna blok serta peta bertransisi halus.
+Aplikasi punya panel parameter, peta p dan saturasi, grafik produksi, riwayat residual,
+log Newton, dan tampilan 3D (Three.js). Petunjuk build dan kontrol animasi ada di
+`simres-desktop/README.md`.
 
 ![Tampilan 3D](simres-desktop/docs/preview-3d.png)
 
-Petunjuk build dan kontrol animasi ada di `simres-desktop/README.md`.
+## 11. Fisika dan workflow mesin desktop (`simres_py`)
+
+Mesin desktop mengikuti notebook acuan **Simulator_Reservoir_BlackOil_Mini** dan tetap
+**low order**: ruang dua titik, waktu Backward Euler orde 1, mobilitas upwind, tanpa gravity
+dan kapiler. Beda dengan model `simres2d` pada bagian 1 sampai 9:
+
+| Aspek | Mesin desktop (`simres_py`) |
+|---|---|
+| Konstanta | $\beta_c = 0{,}001127$, $\alpha_c = 5{,}614583$ ft$^3$/bbl |
+| Volume pori | $V_p = V_b\,\phi_{ref}\,[1 + c_f(p - p_{ref})]/\alpha_c$ (linear) |
+| Indeks sumur | Peaceman, $r_0 = 0{,}14\sqrt{\Delta x^2 + \Delta y^2}$ |
+| Sumur laju minyak | air dan gas bebas mengikuti rasio mobilitas, gas total $= q_oM_g/M_o + R_{so}q_o$ |
+| Kr mode Corey | parameter notebook, minyak tiga fasa Stone II dipotong ke $[0, k_{rocw}]$ |
+| Upwind | sel hulu dari $\Delta p \ge 0$ |
+| Jacobian | perturbasi maju, $\delta_p = 10^{-4}\max(|p|,1)$ psi, $\delta_S = 10^{-6}$ |
+| Newton | murni, tanpa line search; $p \ge 14{,}7$ psia, $S$ dipotong ke $[0,1]$ |
+| Konvergensi | $\max\,\Delta t\,|R_p|\,B_p/V_p \le 10^{-6}$ (MaxResidErr), maks 12 iterasi |
+| Batas per langkah waktu | $\Delta p \le 300$ psi, $\Delta S_w, \Delta S_g \le 0{,}1$; terlampaui maka $\Delta t \leftarrow 0{,}5\Delta t$ |
+| Pertumbuhan $\Delta t$ | $\times 1{,}3$ setelah langkah berhasil |
+
+Data PVT dan kr bawaan tetap dari `ressim_NewClass.xlsm`. Pada kasus uji dengan data
+notebook (BHP dan laju), hasil `simres_py` identik dengan notebook: jumlah langkah sama dan
+selisih tekanan di bawah $10^{-4}$ psi.
+
+Hasil base case 5 x 5 (satu produser laju 100 STB/hari, 180 hari):
+
+| Besaran | Nilai |
+|---|---|
+| OIP / WIP awal | 797.621 / 429.999 STB |
+| GIP awal | $8{,}201 \times 10^{8}$ scf |
+| Step diterima / ditolak | 48 / 0 |
+| Newton rata-rata / maksimum | 1,73 / 2 iterasi |
+| Tekanan blok sumur, 180 hari | 2.835,30 psia |
+| Tekanan rata-rata, 180 hari | 2.841,06 psia |
+| Produksi oil kumulatif | 18.000 STB |
+| Produksi gas kumulatif | $2{,}249 \times 10^{7}$ scf |
+
+Produksi gas lebih besar daripada model `simres2d` ($1{,}626 \times 10^{7}$ scf) karena sumur laju
+sekarang ikut memproduksi gas bebas, tidak hanya gas terlarut. Kasus ini memakai Kr tabel xlsm.
