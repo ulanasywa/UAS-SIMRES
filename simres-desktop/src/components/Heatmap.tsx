@@ -33,8 +33,8 @@ export default function Heatmap({
   unit = "",
 }: Props) {
   const span = Math.max(1e-12, max - min);
-  const wc = wellColor ?? "#f43f5e";
-  const wc2 = well2Color ?? "#38bdf8";
+  const wc = wellColor ?? "#b91c1c";
+  const wc2 = well2Color ?? "#1d4ed8";
   const hasW2 = well2Index !== undefined && well2Index !== null;
   return (
     <div className="heatmap-wrap">
@@ -58,10 +58,10 @@ export default function Heatmap({
               onClick={onCellClick ? () => onCellClick(i) : undefined}
             >
               {i === wellIndex ? (
-                <span className="well-dot" style={{ background: wc, boxShadow: `0 0 6px ${wc}` }} />
+                <span className="well-dot" style={{ background: wc, boxShadow: "0 0 0 1.5px #ffffff" }} />
               ) : null}
               {isW2 ? (
-                <span className="well-dot" style={{ background: wc2, boxShadow: `0 0 6px ${wc2}` }} />
+                <span className="well-dot" style={{ background: wc2, boxShadow: "0 0 0 1.5px #ffffff" }} />
               ) : null}
             </div>
           );

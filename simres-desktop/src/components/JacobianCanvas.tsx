@@ -21,7 +21,7 @@ export default function JacobianCanvas({
     canvas.height = H;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.fillStyle = "#050a12";
+    ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, W, H);
     const cell = W / n;
 
@@ -49,7 +49,7 @@ export default function JacobianCanvas({
         }
       }
     } else {
-      ctx.fillStyle = "#22d3ee";
+      ctx.fillStyle = "#111111";
       for (let i = 0; i < n; i++) {
         for (let j = 0; j < n; j++) {
           if (Math.abs(values[i * n + j]) > 1e-30) {
@@ -59,7 +59,7 @@ export default function JacobianCanvas({
       }
     }
 
-    ctx.strokeStyle = "rgba(148,163,184,0.10)";
+    ctx.strokeStyle = "rgba(17,24,39,0.10)";
     ctx.lineWidth = 0.5;
     for (let k = 0; k <= n; k += 3) {
       const p = k * cell;
@@ -70,7 +70,7 @@ export default function JacobianCanvas({
       ctx.lineTo(W, p);
       ctx.stroke();
     }
-    ctx.strokeStyle = "rgba(244,63,94,0.45)";
+    ctx.strokeStyle = "rgba(185,28,28,0.55)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, 0);

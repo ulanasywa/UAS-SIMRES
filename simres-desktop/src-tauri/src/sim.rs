@@ -106,6 +106,9 @@ pub struct SimParams {
     pub perturb_dp_min_psia: f64,
     pub perturb_ds: f64,
     pub tol_linear: f64,
+    pub pvt: Option<Vec<PvtRowIn>>,
+    pub swof: Option<Vec<SwofRowIn>>,
+    pub sgof: Option<Vec<SgofRowIn>>,
 }
 
 impl Default for SimParams {
@@ -158,6 +161,9 @@ impl Default for SimParams {
             perturb_dp_min_psia: 1.0e-3,
             perturb_ds: 1.0e-6,
             tol_linear: 1.0e-10,
+            pvt: None,
+            swof: None,
+            sgof: None,
         }
     }
 }
@@ -283,15 +289,160 @@ fn interp(xs: &[f64], ys: &[f64], x: f64) -> f64 {
     ys[lo] + t * (ys[hi] - ys[lo])
 }
 
-fn pvt(p: f64) -> Props {
-    Props {
-        bo: interp(&PVT_P, &PVT_BO, p),
-        bw: interp(&PVT_P, &PVT_BW, p),
-        bg: interp(&PVT_P, &PVT_BG, p),
-        muo: interp(&PVT_P, &PVT_MUO, p),
-        muw: MUW,
-        mug: interp(&PVT_P, &PVT_MUG, p),
-        rso: interp(&PVT_P, &PVT_RSO, p),
+// ---------------------------------------------------------------------------
+// Tabel PVT dan kr yang bisa diganti dari UI. Bila tidak dikirim, dipakai
+// data bawaan xlsm di atas.
+// ---------------------------------------------------------------------------
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PvtRowIn {
+    pub p: f64,
+    pub bo: f64,
+    pub muo: f64,
+    pub rso: f64,
+    pub bg_rcf: f64,
+    pub mug: f64,
+    pub bw: f64,
+    pub muw: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SwofRowIn {
+    pub sw: f64,
+    pub krow: f64,
+    pub krw: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SgofRowIn {
+    pub sg: f64,
+    pub krog: f64,
+    pub krg: f64,
+}
+
+#[derive(Clone)]
+struct Tables {
+    p: Vec<f64>,
+    bo: Vec<f64>,
+    muo: Vec<f64>,
+    rso: Vec<f64>,
+    bg: Vec<f64>,
+    mug: Vec<f64>,
+    bw: Vec<f64>,
+    muw: Vec<f64>,
+    sw: Vec<f64>,
+    krow: Vec<f64>,
+    krw: Vec<f64>,
+    sg: Vec<f64>,
+    krog: Vec<f64>,
+    krg: Vec<f64>,
+}
+
+fn check_axis(name: &str, xs: &[f64]) -> Result<(), String> {
+    if xs.len() < 2 {
+        return Err(format!("Tabel {name} butuh minimal 2 baris"));
+    }
+    if xs.iter().any(|v| !v.is_finite()) {
+        return Err(format!("Tabel {name} berisi nilai bukan angka"));
+    }
+    if xs.windows(2).any(|w| w[1] <= w[0]) {
+        return Err(format!("Kolom pertama tabel {name} harus naik tegas (tanpa duplikat)"));
+    }
+    Ok(())
+}
+
+fn check_positive(name: &str, col: &str, v: &[f64]) -> Result<(), String> {
+    if v.iter().any(|x| !x.is_finite() || *x <= 0.0) {
+        return Err(format!("{col} pada tabel {name} harus positif"));
+    }
+    Ok(())
+}
+
+fn check_kr(name: &str, col: &str, v: &[f64]) -> Result<(), String> {
+    if v.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > 1.0) {
+        return Err(format!("{col} pada tabel {name} harus di antara 0 dan 1"));
+    }
+    Ok(())
+}
+
+impl Tables {
+    fn default_tables() -> Tables {
+        Tables {
+            p: PVT_P.to_vec(),
+            bo: PVT_BO.to_vec(),
+            muo: PVT_MUO.to_vec(),
+            rso: PVT_RSO.to_vec(),
+            bg: PVT_BG.to_vec(),
+            mug: PVT_MUG.to_vec(),
+            bw: PVT_BW.to_vec(),
+            muw: vec![MUW; PVT_P.len()],
+            sw: SWOF_SW.to_vec(),
+            krow: SWOF_KROW.to_vec(),
+            krw: SWOF_KRW.to_vec(),
+            sg: SGOF_SG.to_vec(),
+            krog: SGOF_KROG.to_vec(),
+            krg: SGOF_KRG.to_vec(),
+        }
+    }
+
+    fn from_cfg(cfg: &SimParams) -> Result<Tables, String> {
+        let mut t = Tables::default_tables();
+        if let Some(rows) = &cfg.pvt {
+            t.p = rows.iter().map(|r| r.p).collect();
+            t.bo = rows.iter().map(|r| r.bo).collect();
+            t.muo = rows.iter().map(|r| r.muo).collect();
+            t.rso = rows.iter().map(|r| r.rso).collect();
+            t.bg = rows.iter().map(|r| r.bg_rcf / ALPHA_C).collect();
+            t.mug = rows.iter().map(|r| r.mug).collect();
+            t.bw = rows.iter().map(|r| r.bw).collect();
+            t.muw = rows.iter().map(|r| r.muw).collect();
+            check_axis("PVT", &t.p)?;
+            if t.p[0] <= 0.0 {
+                return Err("Tekanan pada tabel PVT harus positif".into());
+            }
+            for (col, v) in [("Bo", &t.bo), ("μo", &t.muo), ("Bg", &t.bg), ("μg", &t.mug), ("Bw", &t.bw), ("μw", &t.muw)] {
+                check_positive("PVT", col, v)?;
+            }
+            if t.rso.iter().any(|x| !x.is_finite() || *x < 0.0) {
+                return Err("Rso pada tabel PVT tidak boleh negatif".into());
+            }
+        }
+        if let Some(rows) = &cfg.swof {
+            t.sw = rows.iter().map(|r| r.sw).collect();
+            t.krow = rows.iter().map(|r| r.krow).collect();
+            t.krw = rows.iter().map(|r| r.krw).collect();
+            check_axis("Oil-water", &t.sw)?;
+            check_kr("Oil-water", "Krow", &t.krow)?;
+            check_kr("Oil-water", "Krw", &t.krw)?;
+        }
+        if let Some(rows) = &cfg.sgof {
+            t.sg = rows.iter().map(|r| r.sg).collect();
+            t.krog = rows.iter().map(|r| r.krog).collect();
+            t.krg = rows.iter().map(|r| r.krg).collect();
+            check_axis("Gas-oil", &t.sg)?;
+            check_kr("Gas-oil", "Krog", &t.krog)?;
+            check_kr("Gas-oil", "Krg", &t.krg)?;
+        }
+        Ok(t)
+    }
+
+    fn p_min(&self) -> f64 {
+        self.p[0]
+    }
+    fn p_max(&self) -> f64 {
+        self.p[self.p.len() - 1]
+    }
+
+    fn props(&self, p: f64) -> Props {
+        Props {
+            bo: interp(&self.p, &self.bo, p),
+            bw: interp(&self.p, &self.bw, p),
+            bg: interp(&self.p, &self.bg, p),
+            muo: interp(&self.p, &self.muo, p),
+            muw: interp(&self.p, &self.muw, p),
+            mug: interp(&self.p, &self.mug, p),
+            rso: interp(&self.p, &self.rso, p),
+        }
     }
 }
 
@@ -360,13 +511,14 @@ struct Model {
     cfg: SimParams,
     grid: Grid,
     vb: f64,
+    tables: Tables,
 }
 
 impl Model {
-    fn new(cfg: SimParams) -> Model {
+    fn new(cfg: SimParams, tables: Tables) -> Model {
         let grid = Grid::new(&cfg);
         let vb = cfg.dx_ft * cfg.dy_ft * cfg.h_ft;
-        Model { cfg, grid, vb }
+        Model { cfg, grid, vb, tables }
     }
 
     fn pv(&self, p: f64) -> f64 {
@@ -383,10 +535,10 @@ impl Model {
     }
 
     fn relperm_table(&self, sw: f64, sg: f64) -> (f64, f64, f64) {
-        let krow = interp(&SWOF_SW, &SWOF_KROW, sw);
-        let krw = interp(&SWOF_SW, &SWOF_KRW, sw);
-        let krog = interp(&SGOF_SG, &SGOF_KROG, sg);
-        let krg = interp(&SGOF_SG, &SGOF_KRG, sg);
+        let krow = interp(&self.tables.sw, &self.tables.krow, sw);
+        let krw = interp(&self.tables.sw, &self.tables.krw, sw);
+        let krog = interp(&self.tables.sg, &self.tables.krog, sg);
+        let krg = interp(&self.tables.sg, &self.tables.krg, sg);
         let a = krow + krw;
         let b = krog + krg;
         let kro = (a * b - krw - krg).clamp(0.0, 1.0);
@@ -445,7 +597,7 @@ impl Model {
         for i in 0..n {
             let so = 1.0 - sw[i] - sg[i];
             let pv = self.pv(p[i]);
-            let f = pvt(p[i]);
+            let f = self.tables.props(p[i]);
             ao[i] = pv * so / f.bo;
             aw[i] = pv * sw[i] / f.bw;
             ag[i] = pv * (sg[i] / f.bg + f.rso * so / f.bo);
@@ -498,7 +650,7 @@ impl Model {
         }
 
         for (w, wtype, rate, control, bhp) in wells {
-            let fl = pvt(p[w]);
+            let fl = self.tables.props(p[w]);
             if control == "bhp" {
                 let (kro, krw, krg) = self.relperm(sw[w], sg[w]);
                 let lam_o = kro / (fl.muo * fl.bo);
@@ -573,7 +725,7 @@ impl Model {
         for i in 0..n {
             let so = 1.0 - sw[i] - sg[i];
             let pv = self.pv(p[i]);
-            let f = pvt(p[i]);
+            let f = self.tables.props(p[i]);
             let (kro, krw, krg) = self.relperm(sw[i], sg[i]);
             ao[i] = pv * so / f.bo;
             aw[i] = pv * sw[i] / f.bw;
@@ -638,7 +790,7 @@ impl Model {
             if sw > 1.0 + 1e-10 || sg > 1.0 + 1e-10 {
                 return false;
             }
-            if p < PVT_P[0] || p > PVT_P[9] {
+            if p < self.tables.p_min() || p > self.tables.p_max() {
                 return false;
             }
         }
@@ -679,7 +831,7 @@ impl Model {
                 let eps = if comp == 0 {
                     let e = (self.cfg.perturb_dp_rel * x[col].abs())
                         .max(self.cfg.perturb_dp_min_psia);
-                    if x[col] + e > PVT_P[9] {
+                    if x[col] + e > self.tables.p_max() {
                         -e
                     } else {
                         e
@@ -994,7 +1146,9 @@ pub fn simulate(cfg: SimParams) -> Result<SimResult, String> {
     if cfg.sw0 < 0.0 || cfg.sg0 < 0.0 || cfg.sw0 + cfg.sg0 >= 1.0 {
         return Err("Saturasi awal tidak valid".into());
     }
-    if cfg.p0_psia < PVT_P[0] || cfg.p0_psia > PVT_P[9] {
+    let tables = Tables::from_cfg(&cfg)?;
+    let (pmin, pmax) = (tables.p_min(), tables.p_max());
+    if cfg.p0_psia < pmin || cfg.p0_psia > pmax {
         return Err("p0 di luar domain PVT".into());
     }
     if cfg.t_end_day <= 0.0 || cfg.dt_init_day <= 0.0 || cfg.dt_max_day <= 0.0 {
@@ -1012,7 +1166,7 @@ pub fn simulate(cfg: SimParams) -> Result<SimResult, String> {
     if !matches!(cfg.well_control.as_str(), "rate" | "bhp") {
         return Err("Kontrol sumur harus rate atau bhp".into());
     }
-    if cfg.well_control == "bhp" && (cfg.well_bhp_psia < PVT_P[0] || cfg.well_bhp_psia > PVT_P[9]) {
+    if cfg.well_control == "bhp" && (cfg.well_bhp_psia < pmin || cfg.well_bhp_psia > pmax) {
         return Err("BHP sumur di luar domain PVT".into());
     }
     if cfg.well_rw_ft <= 0.0 {
@@ -1031,14 +1185,14 @@ pub fn simulate(cfg: SimParams) -> Result<SimResult, String> {
         if !matches!(cfg.well2_control.as_str(), "rate" | "bhp") {
             return Err("Kontrol sumur kedua harus rate atau bhp".into());
         }
-        if cfg.well2_control == "bhp" && (cfg.well2_bhp_psia < PVT_P[0] || cfg.well2_bhp_psia > PVT_P[9]) {
+        if cfg.well2_control == "bhp" && (cfg.well2_bhp_psia < pmin || cfg.well2_bhp_psia > pmax) {
             return Err("BHP sumur kedua di luar domain PVT".into());
         }
         if cfg.well2_i == cfg.well_i && cfg.well2_j == cfg.well_j {
             return Err("Sumur kedua tidak boleh di blok yang sama".into());
         }
     }
-    let model = Model::new(cfg.clone());
+    let model = Model::new(cfg.clone(), tables);
     let n = model.grid.n;
 
     let mut x = model.initial_state();
@@ -1295,10 +1449,52 @@ mod tests {
 
     #[test]
     fn pvt_nodes() {
-        let f = pvt(3014.7);
+        let f = Tables::default_tables().props(3014.7);
         assert!((f.bo - 1.565).abs() < 1e-12);
         assert!((f.rso - 930.0).abs() < 1e-9);
         assert!((f.bg - 0.0060642 / ALPHA_C).abs() < 1e-15);
+    }
+
+    #[test]
+    fn custom_tables_change_result_and_validate() {
+        let base = simulate(SimParams { t_end_day: 5.0, ..SimParams::default() }).unwrap();
+
+        // tabel bawaan dikirim eksplisit harus memberi hasil identik
+        let same = SimParams {
+            t_end_day: 5.0,
+            pvt: Some(
+                (0..PVT_P.len())
+                    .map(|i| PvtRowIn {
+                        p: PVT_P[i], bo: PVT_BO[i], muo: PVT_MUO[i], rso: PVT_RSO[i],
+                        bg_rcf: PVT_BG_RCF[i], mug: PVT_MUG[i], bw: PVT_BW[i], muw: MUW,
+                    })
+                    .collect(),
+            ),
+            ..SimParams::default()
+        };
+        let r = simulate(same).unwrap();
+        assert!((r.summary.final_p_well - base.summary.final_p_well).abs() < 1e-9);
+
+        // viskositas oil dikali 2 harus mengubah hasil
+        let mut rows: Vec<PvtRowIn> = (0..PVT_P.len())
+            .map(|i| PvtRowIn {
+                p: PVT_P[i], bo: PVT_BO[i], muo: PVT_MUO[i] * 2.0, rso: PVT_RSO[i],
+                bg_rcf: PVT_BG_RCF[i], mug: PVT_MUG[i], bw: PVT_BW[i], muw: MUW,
+            })
+            .collect();
+        let visc = simulate(SimParams { t_end_day: 5.0, pvt: Some(rows.clone()), ..SimParams::default() }).unwrap();
+        assert!((visc.summary.final_p_well - base.summary.final_p_well).abs() > 1e-6);
+
+        // tekanan tidak naik tegas ditolak
+        rows[3].p = rows[2].p;
+        assert!(simulate(SimParams { pvt: Some(rows), ..SimParams::default() }).is_err());
+
+        // kr di luar 0..1 ditolak
+        let bad = vec![
+            SwofRowIn { sw: 0.0, krow: 1.0, krw: 0.0 },
+            SwofRowIn { sw: 1.0, krow: 0.0, krw: 1.5 },
+        ];
+        assert!(simulate(SimParams { swof: Some(bad), ..SimParams::default() }).is_err());
     }
 
     #[test]

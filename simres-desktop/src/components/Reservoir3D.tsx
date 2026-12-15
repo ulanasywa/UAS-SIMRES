@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { rgbAt } from "./colors";
+import { buildWellMarker, disposeTree, type BlockGeo } from "../scene3d";
 
 interface Props {
   values: number[];
@@ -10,10 +11,8 @@ interface Props {
   min: number;
   max: number;
   palette: string;
-  wellIndex: number;
-  wellType: string;
-  well2Index?: number | null;
-  well2Type?: string;
+  /** Semua sumur (i, j mulai dari 1); tiap sumur digambar sebagai maskot 3D sesuai tipenya. */
+  wells: { i: number; j: number; type: string; name: string }[];
   thicknessScale: number;
   autoRotate: boolean;
   showGrid: boolean;
@@ -21,7 +20,7 @@ interface Props {
 
 /**
  * Blok reservoir 3D: balok dengan permukaan atas berwarna sesuai properti,
- * dinding samping bergradasi, grid sel, dan sumur vertikal. Nilai diinterpolasi
+ * dinding samping bergradasi, grid sel, dan maskot 3D untuk tiap sumur (kucing, Doraemon, anjing polisi). Nilai diinterpolasi
  * halus saat snapshot berubah, tanpa auto-loop atau partikel yang berdenyut.
  */
 export default function Reservoir3D(props: Props) {
@@ -32,7 +31,6 @@ export default function Reservoir3D(props: Props) {
   const minRef = useRef(props.min);
   const maxRef = useRef(props.max);
   const paletteRef = useRef(props.palette);
-  const wellRef = useRef(props.wellIndex);
   const thickRef = useRef(props.thicknessScale);
   const autoRef = useRef(props.autoRotate);
   const gridRef = useRef(props.showGrid);
@@ -42,7 +40,6 @@ export default function Reservoir3D(props: Props) {
     minRef.current = props.min;
     maxRef.current = props.max;
     paletteRef.current = props.palette;
-    wellRef.current = props.wellIndex;
     thickRef.current = props.thicknessScale;
     autoRef.current = props.autoRotate;
     gridRef.current = props.showGrid;
@@ -51,7 +48,6 @@ export default function Reservoir3D(props: Props) {
     props.min,
     props.max,
     props.palette,
-    props.wellIndex,
     props.thicknessScale,
     props.autoRotate,
     props.showGrid,
@@ -66,23 +62,6 @@ export default function Reservoir3D(props: Props) {
     const sizeX = 10;
     const sizeY = (10 * ny) / Math.max(1, nx);
     const thick = 2.4;
-    const wellHex =
-      props.wellType === "water_injector" ? 0x38bdf8
-        : props.wellType === "gas_injector" ? 0x34d399
-          : 0xf43f5e;
-    const wellCap =
-      props.wellType === "water_injector" ? 0xbae6fd
-        : props.wellType === "gas_injector" ? 0xd9f99d
-          : 0xfecdd3;
-    const well2Hex =
-      props.well2Type === "water_injector" ? 0x38bdf8
-        : props.well2Type === "gas_injector" ? 0x34d399
-          : 0xf43f5e;
-    const well2Cap =
-      props.well2Type === "water_injector" ? 0xbae6fd
-        : props.well2Type === "gas_injector" ? 0xd9f99d
-          : 0xfecdd3;
-
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -120,26 +99,26 @@ export default function Reservoir3D(props: Props) {
     controls.maxPolarAngle = Math.PI / 2.03;
     controls.enablePan = false;
 
-    scene.add(new THREE.HemisphereLight(0x67e8f9, 0x020617, 0.9));
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd4dc, 1.0));
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(8, 14, 6);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x22d3ee, 0.9);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.6);
     rim.position.set(-8, 5, -8);
     scene.add(rim);
 
     // ------------------------------------------------------------ base plane
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(sizeX * 1.18, sizeY * 1.18),
-      new THREE.MeshBasicMaterial({ color: 0x07111f, transparent: true, opacity: 0.85 }),
+      new THREE.MeshBasicMaterial({ color: 0xe9ecf1, transparent: true, opacity: 0.9 }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.02;
     scene.add(floor);
 
-    const floorGrid = new THREE.GridHelper(sizeX * 1.1, Math.max(nx, 2), 0x1e5566, 0x11303f);
+    const floorGrid = new THREE.GridHelper(sizeX * 1.1, Math.max(nx, 2), 0xaab1bc, 0xcfd4dc);
     (floorGrid.material as THREE.Material).transparent = true;
-    (floorGrid.material as THREE.Material).opacity = 0.25;
+    (floorGrid.material as THREE.Material).opacity = 0.6;
     (floorGrid.material as THREE.Material).depthWrite = false;
     floorGrid.position.y = -0.01;
     scene.add(floorGrid);
@@ -235,7 +214,7 @@ export default function Reservoir3D(props: Props) {
     // outer edges
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(sizeX, thick, sizeY)),
-      new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.55 }),
+      new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.7 }),
     );
     edges.position.y = thick / 2;
     block.add(edges);
@@ -252,7 +231,7 @@ export default function Reservoir3D(props: Props) {
     }
     const topGrid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(gridPts, 3)),
-      new THREE.LineBasicMaterial({ color: 0x07131f, transparent: true, opacity: 0.32 }),
+      new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.28 }),
     );
     block.add(topGrid);
 
@@ -268,116 +247,25 @@ export default function Reservoir3D(props: Props) {
     }
     const sideGrid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(sideGridPts, 3)),
-      new THREE.LineBasicMaterial({ color: 0x07131f, transparent: true, opacity: 0.2 }),
+      new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.18 }),
     );
     block.add(sideGrid);
 
-    // outline sel sumur: memperjelas bahwa sumur berada di tengah satu sel
-    const wIdx = props.wellIndex;
-    const wi = wIdx % nx;
-    const wj = Math.floor(wIdx / nx);
-    const wx0 = (wi / nx - 0.5) * sizeX;
-    const wx1 = ((wi + 1) / nx - 0.5) * sizeX;
-    const wz0 = (wj / ny - 0.5) * sizeY;
-    const wz1 = ((wj + 1) / ny - 0.5) * sizeY;
-    const cellPts = [
-      new THREE.Vector3(wx0, thick + 0.012, wz0),
-      new THREE.Vector3(wx1, thick + 0.012, wz0),
-      new THREE.Vector3(wx1, thick + 0.012, wz1),
-      new THREE.Vector3(wx0, thick + 0.012, wz1),
-    ];
-    const wellOutline = new THREE.LineLoop(
-      new THREE.BufferGeometry().setFromPoints(cellPts),
-      new THREE.LineBasicMaterial({ color: wellHex, transparent: true, opacity: 0.95 }),
-    );
-    block.add(wellOutline);
-
-    // ------------------------------------------------------------------ well
-    const wellGroup = new THREE.Group();
-    const pipe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.05, 1.15, 16),
-      new THREE.MeshStandardMaterial({
-        color: wellHex,
-        emissive: wellHex,
-        emissiveIntensity: 0.9,
-        roughness: 0.35,
-      }),
-    );
-    pipe.position.y = thick + 0.575;
-    wellGroup.add(pipe);
-    const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.1, 16, 16),
-      new THREE.MeshBasicMaterial({ color: wellCap }),
-    );
-    cap.position.y = thick + 1.15;
-    wellGroup.add(cap);
-    const pad = new THREE.Mesh(
-      new THREE.RingGeometry(0.09, 0.13, 40),
-      new THREE.MeshBasicMaterial({ color: wellHex, side: THREE.DoubleSide }),
-    );
-    pad.rotation.x = -Math.PI / 2;
-    pad.position.y = thick + 0.012;
-    block.add(pad);
-    block.add(wellGroup);
-
-    // --------------------------------------------------------- sumur kedua
-    let well2Group: THREE.Group | null = null;
-    let well2Pipe: THREE.Mesh | null = null;
-    let well2CapMesh: THREE.Mesh | null = null;
-    let well2Pad: THREE.Mesh | null = null;
-    let well2Outline: THREE.LineLoop | null = null;
-    let well2Light: THREE.PointLight | null = null;
-
-    if (props.well2Index != null) {
-      const w2 = props.well2Index;
-      const wi2 = w2 % nx;
-      const wj2 = Math.floor(w2 / nx);
-      const x0 = (wi2 / nx - 0.5) * sizeX;
-      const x1 = ((wi2 + 1) / nx - 0.5) * sizeX;
-      const z0 = (wj2 / ny - 0.5) * sizeY;
-      const z1 = ((wj2 + 1) / ny - 0.5) * sizeY;
-      const pts = [
-        new THREE.Vector3(x0, thick + 0.012, z0),
-        new THREE.Vector3(x1, thick + 0.012, z0),
-        new THREE.Vector3(x1, thick + 0.012, z1),
-        new THREE.Vector3(x0, thick + 0.012, z1),
-      ];
-      well2Outline = new THREE.LineLoop(
-        new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: well2Hex, transparent: true, opacity: 0.95 }),
-      );
-      block.add(well2Outline);
-
-      well2Group = new THREE.Group();
-      well2Pipe = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.05, 0.05, 1.15, 16),
-        new THREE.MeshStandardMaterial({
-          color: well2Hex,
-          emissive: well2Hex,
-          emissiveIntensity: 0.9,
-          roughness: 0.35,
-        }),
-      );
-      well2Pipe.position.y = thick + 0.575;
-      well2Group.add(well2Pipe);
-      well2CapMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.1, 16, 16),
-        new THREE.MeshBasicMaterial({ color: well2Cap }),
-      );
-      well2CapMesh.position.y = thick + 1.15;
-      well2Group.add(well2CapMesh);
-      well2Pad = new THREE.Mesh(
-        new THREE.RingGeometry(0.09, 0.13, 40),
-        new THREE.MeshBasicMaterial({ color: well2Hex, side: THREE.DoubleSide }),
-      );
-      well2Pad.rotation.x = -Math.PI / 2;
-      well2Pad.position.y = thick + 0.012;
-      block.add(well2Pad);
-      block.add(well2Group);
-
-      well2Light = new THREE.PointLight(well2Hex, 10, 8, 2);
-      scene.add(well2Light);
-    }
+    // sumur: sel berwarna + maskot 3D + nama. Kelompok ini di luar `block` agar tidak ikut memipih saat skala tebal diubah;
+    // tingginya mengikuti permukaan atas blok pada tiap frame.
+    const geo: BlockGeo = {
+      nx,
+      ny,
+      sizeX,
+      sizeZ: sizeY,
+      thick,
+      topY: thick,
+      xs: Array.from({ length: nx + 1 }, (_, k) => (k / nx - 0.5) * sizeX),
+      zs: Array.from({ length: ny + 1 }, (_, k) => (k / ny - 0.5) * sizeY),
+    };
+    const markers = new THREE.Group();
+    for (const w of props.wells) markers.add(buildWellMarker(geo, w, { minScale: 0.62, label: true, labelScale: Math.max(0.9, 0.9 * Math.min(1.6, 5 / nx + 0.4)) }));
+    scene.add(markers);
 
     // ---------------------------------------------------------------- colors
     const scratch = new THREE.Color();
@@ -439,24 +327,7 @@ export default function Reservoir3D(props: Props) {
       curThick += (thickRef.current - curThick) * 0.12;
       block.scale.y = curThick;
 
-      const w = Math.max(0, Math.min(count - 1, wellRef.current));
-      const wi = w % nx;
-      const wj = Math.floor(w / nx);
-      const wx = ((wi + 0.5) / nx - 0.5) * sizeX;
-      const wz = ((wj + 0.5) / ny - 0.5) * sizeY;
-      wellGroup.position.set(wx, 0, wz);
-      pad.position.set(wx, thick + 0.012, wz);
-
-      if (well2Group && props.well2Index != null) {
-        const w2 = props.well2Index;
-        const wi2 = w2 % nx;
-        const wj2 = Math.floor(w2 / nx);
-        const wx2 = ((wi2 + 0.5) / nx - 0.5) * sizeX;
-        const wz2 = ((wj2 + 0.5) / ny - 0.5) * sizeY;
-        well2Group.position.set(wx2, 0, wz2);
-        well2Pad?.position.set(wx2, thick + 0.012, wz2);
-        well2Light?.position.set(wx2, thick + 1.5, wz2);
-      }
+      markers.position.y = thick * (curThick - 1);
 
       renderer.render(scene, camera);
     };
@@ -487,23 +358,8 @@ export default function Reservoir3D(props: Props) {
       (topGrid.material as THREE.Material).dispose();
       (sideGrid.geometry as THREE.BufferGeometry).dispose();
       (sideGrid.material as THREE.Material).dispose();
-      (wellOutline.geometry as THREE.BufferGeometry).dispose();
-      (wellOutline.material as THREE.Material).dispose();
-      well2Outline?.geometry.dispose();
-      (well2Outline?.material as THREE.Material | undefined)?.dispose();
-      well2Pipe?.geometry.dispose();
-      (well2Pipe?.material as THREE.Material | undefined)?.dispose();
-      well2CapMesh?.geometry.dispose();
-      (well2CapMesh?.material as THREE.Material | undefined)?.dispose();
-      well2Pad?.geometry.dispose();
-      (well2Pad?.material as THREE.Material | undefined)?.dispose();
-      if (well2Light) scene.remove(well2Light);
-      pipe.geometry.dispose();
-      (pipe.material as THREE.Material).dispose();
-      cap.geometry.dispose();
-      (cap.material as THREE.Material).dispose();
-      pad.geometry.dispose();
-      (pad.material as THREE.Material).dispose();
+      disposeTree(markers);
+      scene.remove(markers);
       renderer.dispose();
       if (renderer.domElement.parentElement === el) el.removeChild(renderer.domElement);
     };

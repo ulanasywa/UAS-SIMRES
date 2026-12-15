@@ -1,0 +1,270 @@
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { Sym } from "./FormKit";
+import { fmtNum, type PvtRow, type SgofRow, type SwofRow, type UnderRow } from "../pvtData";
+
+// Seri kategorikal berurutan tetap (slot 1, 2, 3 palet dataviz yang sudah divalidasi).
+// Warna mengikuti entitas: air biru, oil oranye, gas aqua. Oil juga putus-putus
+// sebagai encoding kedua agar tetap terbaca untuk buta warna.
+const WATER = "#257de0";
+const OIL = "#f47230";
+const GAS = "#00b894";
+const GRID = "#e3e6eb";
+const AXIS = "#5b6371";
+
+const tooltipStyle = {
+  background: "#ffffff",
+  border: "1px solid #cfd4dc",
+  color: "#111111",
+  borderRadius: 6,
+  fontSize: 12,
+};
+
+interface Series {
+  key: string;
+  name: string;
+  color: string;
+  dash?: string;
+}
+
+type Pt = { x: number } & Record<string, number | undefined>;
+
+const ok = (v: number) => Number.isFinite(v);
+
+/** Legend HTML: teks netral, penanda garis mengikuti gaya seri (solid / putus-putus). */
+function LegendRow({ series }: { series: Series[] }) {
+  return (
+    <div className="prop-legend">
+      {series.map((s) => (
+        <span key={s.key}>
+          <svg width="22" height="8" aria-hidden="true">
+            <line x1="1" y1="4" x2="21" y2="4" stroke={s.color} strokeWidth="2.4" strokeDasharray={s.dash} strokeLinecap="round" />
+          </svg>
+          {s.name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+interface TipProps {
+  active?: boolean;
+  label?: number | string;
+  payload?: { dataKey?: string | number; name?: string; value?: number; color?: string }[];
+  xLabel: string;
+}
+
+/** Label sumbu X di SVG: S dengan subskrip (tspan), karena <sub> HTML tidak jalan di SVG. */
+function AxisSym({ viewBox, value, fill, fontSize }: { viewBox?: { x: number; y: number; width: number; height: number }; value?: string; fill?: string; fontSize?: number }) {
+  const m = /^(S)([wgo])$/.exec(value ?? "");
+  if (!viewBox) return null;
+  const x = viewBox.x + viewBox.width / 2;
+  const y = viewBox.y + viewBox.height + 4;
+  return (
+    <text x={x} y={y} textAnchor="middle" fill={fill} fontSize={fontSize}>
+      {m ? (
+        <>
+          {m[1]}
+          <tspan baselineShift="sub" fontSize={(fontSize ?? 10) * 0.7}>{m[2]}</tspan>
+        </>
+      ) : (
+        value
+      )}
+    </text>
+  );
+}
+
+function Tip({ active, payload, label, xLabel }: TipProps) {
+  const rows = (payload ?? []).filter((p) => typeof p.value === "number");
+  if (!active || rows.length === 0) return null;
+  return (
+    <div className="prop-tip">
+      <div className="prop-tip-h"><Sym>{xLabel}</Sym> = {fmtNum(Number(label), 5)}</div>
+      {rows.map((p) => (
+        <div key={String(p.dataKey)} className="prop-tip-r">
+          <i style={{ background: p.color }} />
+          <span>{p.name}</span>
+          <b>{fmtNum(p.value as number)}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Mini({
+  title,
+  unit,
+  xLabel,
+  yLabel,
+  data,
+  series,
+  log = false,
+  yDomain,
+  refX,
+  refLabel,
+  xDomain,
+}: {
+  title: string;
+  unit?: string;
+  xLabel: string;
+  yLabel?: string;
+  data: Pt[];
+  series: Series[];
+  log?: boolean;
+  yDomain?: [number, number];
+  refX?: number;
+  refLabel?: string;
+  xDomain?: [number | string, number | string];
+}) {
+  const pts = data.filter((d) => ok(d.x)).sort((a, b) => a.x - b.x);
+  const dots = pts.length <= 24;
+  return (
+    <div className="prop-chart">
+      <div className="prop-head">
+        <h3>{title}</h3>
+        {unit ? <span><Sym>{unit}</Sym></span> : null}
+      </div>
+      {series.length > 1 ? <LegendRow series={series} /> : null}
+      <ResponsiveContainer width="100%" height={200}>
+        <LineChart data={pts} margin={{ top: 10, right: 16, left: 0, bottom: 18 }}>
+          <CartesianGrid stroke={GRID} vertical={false} />
+          <XAxis
+            dataKey="x"
+            type="number"
+            domain={xDomain ?? ["dataMin", "dataMax"]}
+            stroke={AXIS}
+            tick={{ fontSize: 10, fill: AXIS }}
+            tickLine={false}
+            axisLine={{ stroke: "#cfd4dc" }}
+            tickFormatter={(v) => fmtNum(Number(v), 4)}
+            label={{ value: xLabel, position: "insideBottom", offset: -10, fill: AXIS, fontSize: 10, content: (p: any) => <AxisSym {...p} /> }}
+          />
+          <YAxis
+            stroke={AXIS}
+            tick={{ fontSize: 10, fill: AXIS }}
+            tickLine={false}
+            axisLine={false}
+            scale={log ? "log" : "auto"}
+            domain={yDomain ?? ["auto", "auto"]}
+            allowDataOverflow={log}
+            tickFormatter={(v) => fmtNum(Number(v), 3)}
+            width={54}
+            label={yLabel ? { value: yLabel, angle: -90, position: "insideLeft", offset: 12, fill: AXIS, fontSize: 10 } : undefined}
+          />
+          <Tooltip
+            cursor={{ stroke: "#9aa3b2", strokeDasharray: "3 3" }}
+            content={<Tip xLabel={xLabel} />}
+          />
+          {refX != null ? (
+            <ReferenceLine
+              x={refX}
+              stroke="#8a93a3"
+              strokeDasharray="4 4"
+              label={{ value: refLabel, position: "insideTopRight", fill: AXIS, fontSize: 10 }}
+            />
+          ) : null}
+          {series.map((s) => (
+            <Line
+              key={s.key}
+              type="linear"
+              dataKey={s.key}
+              name={s.name}
+              stroke={s.color}
+              strokeWidth={2}
+              strokeDasharray={s.dash}
+              strokeLinecap="round"
+              dot={dots ? { r: 3, fill: s.color, stroke: "#ffffff", strokeWidth: 1.5 } : false}
+              activeDot={{ r: 5, fill: s.color, stroke: "#ffffff", strokeWidth: 2 }}
+              connectNulls
+              isAnimationActive={false}
+            />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** Gabungkan dua seri berbeda-x menjadi satu dataset (tooltip bersama per x). */
+function merge(a: [number, number][], b: [number, number][], ka: string, kb: string): Pt[] {
+  const m = new Map<number, Pt>();
+  for (const [x, y] of a) m.set(x, { ...(m.get(x) ?? { x }), [ka]: y });
+  for (const [x, y] of b) m.set(x, { ...(m.get(x) ?? { x }), [kb]: y });
+  return [...m.values()];
+}
+
+export function PvtCharts({ rows, under, pb }: { rows: PvtRow[]; under: UnderRow[]; pb: number }) {
+  const sat = (f: (r: PvtRow) => number): [number, number][] =>
+    rows.filter((r) => ok(r.p) && ok(f(r))).map((r) => [r.p, f(r)]);
+  const und = (f: (r: UnderRow) => number): [number, number][] =>
+    under.filter((r) => ok(f(r))).map((r) => [r.p, f(r)]);
+  const one = (f: (r: PvtRow) => number, positiveOnly = false): Pt[] =>
+    sat(f)
+      .filter(([, y]) => !positiveOnly || y > 0)
+      .map(([x, y]) => ({ x, y }));
+
+  const S: Series = { key: "y", name: "Saturated", color: WATER };
+  const both = (fs: (r: PvtRow) => number, fu: (r: UnderRow) => number) => ({
+    data: merge(sat(fs), und(fu), "sat", "und"),
+    series: [
+      { key: "sat", name: "Saturated", color: WATER },
+      { key: "und", name: "Undersaturated (hitung)", color: OIL, dash: "5 4" },
+    ] as Series[],
+  });
+  const bo = both((r) => r.bo, (r) => r.bo);
+  const rso = both((r) => r.rso, (r) => r.rso);
+  const bw = both((r) => r.bw, (r) => r.bw);
+
+  return (
+    <div className="prop-charts">
+      <Mini title="Bo" unit="rb/STB" xLabel="p (psia)" data={bo.data} series={bo.series} refX={pb} refLabel="Pb" />
+      <Mini title="μo" unit="cP" xLabel="p (psia)" data={one((r) => r.muo)} series={[S]} />
+      <Mini title="Rso" unit="scf/STB" xLabel="p (psia)" data={rso.data} series={rso.series} refX={pb} refLabel="Pb" />
+      <Mini title="Bg" unit="rcf/scf, skala log" xLabel="p (psia)" data={one((r) => r.bgRcf, true)} series={[S]} log />
+      <Mini title="μg" unit="cP" xLabel="p (psia)" data={one((r) => r.mug)} series={[S]} />
+      <Mini title="Bw" unit="rb/STB" xLabel="p (psia)" data={bw.data} series={bw.series} refX={pb} refLabel="Pb" />
+      <Mini title="μw" unit="cP" xLabel="p (psia)" data={one((r) => r.muw)} series={[S]} />
+    </div>
+  );
+}
+
+export function KrCharts({ swof, sgof }: { swof: SwofRow[]; sgof: SgofRow[] }) {
+  return (
+    <div className="prop-charts prop-charts-2">
+      <Mini
+        title="Kr oil-water"
+        unit="vs Sw"
+        xLabel="Sw"
+        yLabel="Kr"
+        xDomain={[0, 1]}
+        yDomain={[0, 1]}
+        data={swof.map((r) => ({ x: r.sw, krw: r.krw, krow: r.krow }))}
+        series={[
+          { key: "krw", name: "Krw (air)", color: WATER },
+          { key: "krow", name: "Krow (oil)", color: OIL, dash: "5 4" },
+        ]}
+      />
+      <Mini
+        title="Kr gas-oil"
+        unit="vs Sg"
+        xLabel="Sg"
+        yLabel="Kr"
+        xDomain={[0, 1]}
+        yDomain={[0, 1]}
+        data={sgof.map((r) => ({ x: r.sg, krg: r.krg, krog: r.krog }))}
+        series={[
+          { key: "krg", name: "Krg (gas)", color: GAS },
+          { key: "krog", name: "Krog (oil)", color: OIL, dash: "5 4" },
+        ]}
+      />
+    </div>
+  );
+}

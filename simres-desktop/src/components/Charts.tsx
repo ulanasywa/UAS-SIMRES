@@ -14,12 +14,13 @@ import {
 } from "recharts";
 import type { HistRow } from "../types";
 
-const grid = "#1e293b";
-const axis = "#64748b";
+const grid = "#e3e6eb";
+const axis = "#5b6371";
 const tooltipStyle = {
-  background: "#0b1220",
-  border: "1px solid #334155",
-  borderRadius: 10,
+  background: "#ffffff",
+  border: "1px solid #cfd4dc",
+  color: "#111111",
+  borderRadius: 6,
   fontSize: 12,
 };
 
@@ -51,8 +52,8 @@ export function PressureChart({ history }: { history: HistRow[] }) {
           formatter={(v: number, name: string) => [`${fmt1(v)} psia`, name]}
         />
         <Legend wrapperStyle={{ fontSize: 12 }} />
-        <Line type="monotone" dataKey="pWell" name="Blok sumur" stroke="#22d3ee" strokeWidth={2.2} dot={false} />
-        <Line type="monotone" dataKey="pAvg" name="Rata-rata reservoir" stroke="#f59e0b" strokeWidth={2} dot={false} />
+        <Line type="monotone" dataKey="pWell" name="Blok sumur" stroke="#111111" strokeWidth={2.2} dot={false} />
+        <Line type="monotone" dataKey="pAvg" name="Rata-rata reservoir" stroke="#2563eb" strokeWidth={2} dot={false} />
       </LineChart>
     </ResponsiveContainer>
   );
@@ -65,28 +66,28 @@ export function ProductionChart({ history }: { history: HistRow[] }) {
       <AreaChart data={data} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
         <defs>
           <linearGradient id="oilFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#34d399" stopOpacity={0.5} />
-            <stop offset="100%" stopColor="#34d399" stopOpacity={0.02} />
+            <stop offset="0%" stopColor="#111111" stopOpacity={0.18} />
+            <stop offset="100%" stopColor="#111111" stopOpacity={0.01} />
           </linearGradient>
         </defs>
         <CartesianGrid stroke={grid} strokeDasharray="3 3" />
         <XAxis dataKey="tDay" stroke={axis} tick={{ fontSize: 11 }} tickFormatter={(v) => fmt1(v)} />
         <YAxis
           yAxisId="oil"
-          stroke="#34d399"
+          stroke="#111111"
           tick={{ fontSize: 11 }}
           tickFormatter={(v) => fmtInt(v)}
           width={76}
-          label={{ value: "Np oil (STB)", angle: -90, position: "insideLeft", fill: "#34d399", fontSize: 10 }}
+          label={{ value: "Np oil (STB)", angle: -90, position: "insideLeft", fill: "#111111", fontSize: 10 }}
         />
         <YAxis
           yAxisId="gas"
           orientation="right"
-          stroke="#a78bfa"
+          stroke="#2563eb"
           tick={{ fontSize: 11 }}
           tickFormatter={(v) => fmt1(v)}
           width={58}
-          label={{ value: "gas (MMscf)", angle: 90, position: "insideRight", fill: "#a78bfa", fontSize: 10 }}
+          label={{ value: "gas (MMscf)", angle: 90, position: "insideRight", fill: "#2563eb", fontSize: 10 }}
         />
         <Tooltip
           contentStyle={tooltipStyle}
@@ -96,8 +97,8 @@ export function ProductionChart({ history }: { history: HistRow[] }) {
           }
         />
         <Legend wrapperStyle={{ fontSize: 12 }} />
-        <Area yAxisId="oil" type="monotone" dataKey="npOStb" name="Oil" stroke="#34d399" fill="url(#oilFill)" strokeWidth={2} />
-        <Line yAxisId="gas" type="monotone" dataKey="npGMmscf" name="Gas" stroke="#a78bfa" dot={false} strokeWidth={2} />
+        <Area yAxisId="oil" type="monotone" dataKey="npOStb" name="Oil" stroke="#111111" fill="url(#oilFill)" strokeWidth={2} />
+        <Line yAxisId="gas" type="monotone" dataKey="npGMmscf" name="Gas" stroke="#2563eb" dot={false} strokeWidth={2} />
       </AreaChart>
     </ResponsiveContainer>
   );
@@ -122,7 +123,7 @@ export function NumericCharts({ history }: { history: HistRow[] }) {
               labelFormatter={(v) => `t = ${fmt1(Number(v))} hari`}
               formatter={(v: number) => [`${v.toFixed(4)} hari`, "dt"]}
             />
-            <Line type="monotone" dataKey="dtDay" stroke="#22d3ee" strokeWidth={2} dot={{ r: 2 }} />
+            <Line type="monotone" dataKey="dtDay" stroke="#111111" strokeWidth={2} dot={{ r: 2 }} />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -141,7 +142,7 @@ export function NumericCharts({ history }: { history: HistRow[] }) {
               labelFormatter={(v) => `t = ${fmt1(Number(v))} hari`}
               formatter={(v: number) => [v.toExponential(2), "eta r"]}
             />
-            <Line type="monotone" dataKey="etaR" stroke="#34d399" strokeWidth={2} dot={{ r: 2 }} />
+            <Line type="monotone" dataKey="etaR" stroke="#111111" strokeWidth={2} dot={{ r: 2 }} />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -187,11 +188,11 @@ export function ProfileChart({
         />
         <ReferenceLine
           x={wellX}
-          stroke="#f43f5e"
+          stroke="#b91c1c"
           strokeDasharray="4 4"
-          label={{ value: "sumur", position: "top", fill: "#f43f5e", fontSize: 10 }}
+          label={{ value: "sumur", position: "top", fill: "#b91c1c", fontSize: 10 }}
         />
-        <Line type="monotone" dataKey="value" stroke="#22d3ee" strokeWidth={2} dot={{ r: 2.5 }} />
+        <Line type="monotone" dataKey="value" stroke="#111111" strokeWidth={2} dot={{ r: 2.5 }} />
       </LineChart>
     </ResponsiveContainer>
   );

@@ -1,10 +1,13 @@
+mod pyengine;
+#[allow(dead_code)] // mesin Rust lama, tidak dipakai lagi: semua perhitungan dikerjakan paket Python simres_py
 mod sim;
 
-use sim::{SimParams, SimResult};
+use serde_json::Value;
 
+/// Seluruh simulasi dihitung oleh `simres_py` (lihat pyengine.rs); parameter dan hasil lewat JSON.
 #[tauri::command]
-async fn run_simulation(params: SimParams) -> Result<SimResult, String> {
-    tauri::async_runtime::spawn_blocking(move || sim::simulate(params))
+async fn run_simulation(params: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || pyengine::simulate(params))
         .await
         .map_err(|e| format!("worker error: {e}"))?
 }

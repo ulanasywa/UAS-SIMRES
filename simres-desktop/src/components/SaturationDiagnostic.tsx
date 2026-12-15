@@ -1,4 +1,5 @@
 import type { SimParams, SimResult } from "../types";
+import { Sym } from "./FormKit";
 
 const nf = (v: number, d = 4) =>
   Number.isFinite(v)
@@ -35,14 +36,6 @@ export default function SaturationDiagnostic({
     { name: "Sg", a: sg0, b: sg1 },
   ];
 
-  let closure = 0;
-  for (let t = 0; t < nt; t++) {
-    const sw = pick(result.sw, t);
-    const sg = pick(result.sg, t);
-    for (let i = 0; i < n; i++) {
-      closure = Math.max(closure, Math.abs(sw[i] + sg[i] + (1 - sw[i] - sg[i]) - 1));
-    }
-  }
   const rf = (100 * result.summary.finalNpOStb) / result.summary.oipStb;
   const inj = lastParams.wellType !== "oil_producer";
   const waterflood =
@@ -72,7 +65,7 @@ export default function SaturationDiagnostic({
           <tbody>
             {rows.map((r) => (
               <tr key={r.name}>
-                <td><b>{r.name}</b></td>
+                <td><b><Sym>{r.name}</Sym></b></td>
                 <td>{nf(avg(r.a))}</td>
                 <td>{nf(avg(r.b))}</td>
                 <td>{nf(Math.min(...r.b))}</td>
@@ -83,19 +76,21 @@ export default function SaturationDiagnostic({
         </table>
       </div>
       <div className="diag-meta">
-        <span>Closure $S_o+S_w+S_g=1$: galat maksimum {sci(closure)}</span>
-        <span>So minimum: {nf(Math.min(...so1))}</span>
-        <span>Sw+Sg maksimum: {nf(Math.max(...sw1.map((v, i) => v + sg1[i])))}</span>
+        <span>
+          <Sym>S_o</Sym> diturunkan dari 1 − <Sym>S_w</Sym> − <Sym>S_g</Sym>, jadi jumlah saturasi selalu 1
+        </span>
+        <span><Sym>So</Sym> minimum: {nf(Math.min(...so1))}</span>
+        <span><Sym>Sw</Sym>+<Sym>Sg</Sym> maksimum: {nf(Math.max(...sw1.map((v, i) => v + sg1[i])))}</span>
         <span>Tipe sumur: {lastParams.wellType === "water_injector" ? "Injektor air" : lastParams.wellType === "gas_injector" ? "Injektor gas" : "Produser oil"}</span>
       </div>
       <div className="note-inline">
-        {waterflood
+        <Sym>{waterflood
           ? `Waterflood dua sumur: air diinjeksikan di sel (${lastParams.well2I},${lastParams.well2J}) dan oil diproduksi di sel (${lastParams.wellI},${lastParams.wellJ}). Sw naik di sekitar injektor, So turun, dan front bergerak.`
           : inj
             ? lastParams.wellType === "water_injector"
               ? "Air diinjeksikan di blok sumur, sehingga Sw naik di sekitar injektor. Karena krw = 0 pada SWOF xlsm, air tidak menyebar jauh."
               : "Gas diinjeksikan di blok sumur, sehingga Sg naik di sekitar injektor. Free gas bergerak sesuai krg."
-            : `Sw hampir konstan karena krw = 0 pada SWOF xlsm, jadi air immobile. Sg naik karena gas keluar dari larutan dan free gas tidak diproduksi. So = 1 - Sw - Sg. Perubahan kecil karena RF baru ${nf(rf, 2)}% OIP.`}
+            : `Sw hampir konstan karena krw = 0 pada SWOF xlsm, jadi air immobile. Sg naik karena gas keluar dari larutan dan free gas tidak diproduksi. So = 1 - Sw - Sg. Perubahan kecil karena RF baru ${nf(rf, 2)}% OIP.`}</Sym>
       </div>
     </div>
   );

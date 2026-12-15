@@ -1,0 +1,243 @@
+"""Simulasi penuh: validasi input, loop waktu adaptif, neraca massa, dan ringkasan.
+
+Padanan `simulate`, `make_hist`, `make_summary`, dan `build_jacobian_view` di sim.rs.
+"""
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+import numpy as np
+
+from .model import Model, _seq_sum
+from .newton import newton_step
+from .params import HistRow, JacobianOut, SimError, SimParams, SimResult, StepRow, Summary, extra_well_cfgs
+from .tables import Tables
+
+_WELL_TYPES = ("oil_producer", "water_injector", "gas_injector")
+
+
+def _validate(cfg: SimParams, tables: Tables) -> None:
+    pmin, pmax = tables.p_min, tables.p_max
+    if cfg.nx < 1 or cfg.ny < 1:
+        raise SimError("nx dan ny harus >= 1")
+    if cfg.sw0 < 0.0 or cfg.sg0 < 0.0 or cfg.sw0 + cfg.sg0 >= 1.0:
+        raise SimError("Saturasi awal tidak valid")
+    if cfg.p0_psia < pmin or cfg.p0_psia > pmax:
+        raise SimError("p0 di luar domain PVT")
+    if cfg.linear_solver not in ("direct", "gmres", "bicgstab"):
+        raise SimError("Solver linear harus direct, gmres, atau bicgstab")
+    if cfg.tol_linear <= 0.0 or cfg.linear_max_iter < 1 or cfg.linear_restart < 1:
+        raise SimError("Toleransi, iterasi maks, dan restart solver linear harus positif")
+    if cfg.t_end_day <= 0.0 or cfg.dt_init_day <= 0.0 or cfg.dt_max_day <= 0.0:
+        raise SimError("t_end dan dt harus positif")
+    if cfg.well_i < 1 or cfg.well_i > cfg.nx or cfg.well_j < 1 or cfg.well_j > cfg.ny:
+        raise SimError("Posisi sumur di luar grid")
+    if cfg.well_rate < 0.0:
+        raise SimError("Laju sumur tidak boleh negatif")
+    if cfg.well_type not in _WELL_TYPES:
+        raise SimError("Tipe sumur tidak dikenal")
+    if cfg.well_control not in ("rate", "bhp"):
+        raise SimError("Kontrol sumur harus rate atau bhp")
+    if cfg.well_control == "bhp" and (cfg.well_bhp_psia < pmin or cfg.well_bhp_psia > pmax):
+        raise SimError("BHP sumur di luar domain PVT")
+    if cfg.well_rw_ft <= 0.0:
+        raise SimError("rw sumur harus positif")
+    if cfg.well2_enabled:
+        if cfg.well2_i < 1 or cfg.well2_i > cfg.nx or cfg.well2_j < 1 or cfg.well2_j > cfg.ny:
+            raise SimError("Posisi sumur kedua di luar grid")
+        if cfg.well2_rate < 0.0:
+            raise SimError("Laju sumur kedua tidak boleh negatif")
+        if cfg.well2_type not in _WELL_TYPES:
+            raise SimError("Tipe sumur kedua tidak dikenal")
+        if cfg.well2_control not in ("rate", "bhp"):
+            raise SimError("Kontrol sumur kedua harus rate atau bhp")
+        if cfg.well2_control == "bhp" and (cfg.well2_bhp_psia < pmin or cfg.well2_bhp_psia > pmax):
+            raise SimError("BHP sumur kedua di luar domain PVT")
+        if cfg.well2_i == cfg.well_i and cfg.well2_j == cfg.well_j:
+            raise SimError("Sumur kedua tidak boleh di blok yang sama")
+    taken = {(cfg.well_i, cfg.well_j)} | ({(cfg.well2_i, cfg.well2_j)} if cfg.well2_enabled else set())
+    for k, w in enumerate(extra_well_cfgs(cfg), start=3):
+        if w["i"] < 1 or w["i"] > cfg.nx or w["j"] < 1 or w["j"] > cfg.ny:
+            raise SimError(f"Posisi sumur ke-{k} di luar grid")
+        if w["rate"] < 0.0:
+            raise SimError(f"Laju sumur ke-{k} tidak boleh negatif")
+        if w["type"] not in _WELL_TYPES:
+            raise SimError(f"Tipe sumur ke-{k} tidak dikenal")
+        if w["control"] not in ("rate", "bhp"):
+            raise SimError(f"Kontrol sumur ke-{k} harus rate atau bhp")
+        if w["control"] == "bhp" and (w["bhp_psia"] < pmin or w["bhp_psia"] > pmax):
+            raise SimError(f"BHP sumur ke-{k} di luar domain PVT")
+        if (w["i"], w["j"]) in taken:
+            raise SimError(f"Sumur ke-{k} berada di blok yang sudah dipakai sumur lain")
+        taken.add((w["i"], w["j"]))
+
+
+def _make_hist(model: Model, x: np.ndarray, t: float, dt: float, iters: int, eta: float,
+               e_o: float, e_w: float, e_g: float, cum_o: float) -> HistRow:
+    n = model.grid.n
+    p, sw, sg = x[0::3], x[1::3], x[2::3]
+    qo_v, qw_v, qg_v = model.well_rates(p, sw, sg)
+    return HistRow(
+        t_day=t, dt_day=dt, newton_iter=iters, eta_r=eta,
+        p_well=float(p[model.grid.well]), p_avg=_seq_sum(p) / n,
+        p_min=float(p.min()), p_max=float(p.max()),
+        qo_stbd=_seq_sum(qo_v), qw_stbd=_seq_sum(qw_v), qg_scfd=_seq_sum(qg_v),
+        np_o_stb=-cum_o, np_w_stb=0.0, np_g_scf=0.0,
+        e_o_pct=e_o, e_w_pct=e_w, e_g_pct=e_g,
+    )
+
+
+def _make_summary(history: list[HistRow], steps: list[StepRow], pv0: float,
+                  n0_o: float, n0_w: float, n0_g: float) -> Summary:
+    iters = [s.newton_iter for s in steps if s.accepted]
+    accepted = sum(1 for s in steps if s.accepted)
+    rejected = len(steps) - accepted
+    mean_it = sum(iters) / len(iters) if iters else 0.0
+    total_lin = sum(s.linear_iter for s in steps if s.accepted)
+    mean_lin = total_lin / sum(iters) if sum(iters) else 0.0
+    max_it = max(iters) if iters else 0
+    body = history[1:]
+    last = history[-1] if history else None
+    return Summary(
+        oip_stb=n0_o, wip_stb=n0_w, gip_scf=n0_g, pv0_rb=pv0,
+        accepted_steps=accepted, rejected_steps=rejected,
+        mean_newton_iter=mean_it, max_newton_iter=max_it,
+        max_e_o_pct=max((h.e_o_pct for h in body), default=0.0),
+        max_e_w_pct=max((h.e_w_pct for h in body), default=0.0),
+        max_e_g_pct=max((h.e_g_pct for h in body), default=0.0),
+        max_eta_r=max((h.eta_r for h in body), default=0.0),
+        final_p_well=last.p_well if last else 0.0,
+        final_p_avg=last.p_avg if last else 0.0,
+        final_np_o_stb=last.np_o_stb if last else 0.0,
+        final_np_g_scf=last.np_g_scf if last else 0.0,
+        total_linear_iter=total_lin, mean_linear_iter=mean_lin,
+    )
+
+
+def _build_jacobian_view(model: Model, x: np.ndarray, dt: float) -> Optional[JacobianOut]:
+    """Jacobian penuh untuk heatmap UI; dilewati bila lebih dari 300 unknown."""
+    nb = model.grid.n
+    dim = 3 * nb
+    if dim > 300:
+        return None
+    an = model.inventory(x[0::3], x[1::3], x[2::3])
+    dtj = max(dt, 1.0e-6)
+    r = model.residual(x, an, dtj)
+    j = model.jacobian(x, an, dtj, r)
+
+    v = j.a.copy()
+    nnz = int(np.count_nonzero(np.abs(v) > 1.0e-30))
+    max_abs = float(np.abs(v).max())
+
+    nx, ny = model.grid.nx, model.grid.ny
+    perm = np.zeros(dim, dtype=np.intp)  # blok dipetakan ke cerminannya (rotasi 180 derajat)
+    for jj in range(ny):
+        for ii in range(nx):
+            b = ii + nx * jj
+            br = (nx - 1 - ii) + nx * (ny - 1 - jj)
+            for c in range(3):
+                perm[3 * b + c] = 3 * br + c
+
+    norm = max(float(np.sqrt((v * v).sum())), 1.0e-300)
+    asym = float(np.sqrt(((v - v.T) ** 2).sum()))
+    ref = float(np.sqrt(((v - v[np.ix_(perm, perm)]) ** 2).sum()))
+    return JacobianOut(
+        n=dim, bandwidth=3 * nx + 2, nnz=nnz, max_abs=max_abs,
+        eta_t=asym / norm, eta_p=ref / norm, values=v.ravel().tolist(),
+    )
+
+
+def simulate(cfg: SimParams) -> SimResult:
+    """Jalankan simulasi. Melempar `SimError` untuk input tidak valid (padanan Err di Rust)."""
+    start = time.perf_counter()
+    elapsed = lambda: int((time.perf_counter() - start) * 1000)  # noqa: E731
+
+    tables = Tables.from_cfg(cfg)
+    _validate(cfg, tables)
+    model = Model(cfg, tables)
+    n = model.grid.n
+
+    x = model.initial_state()
+    ao0, aw0, ag0 = model.inventory(x[0::3], x[1::3], x[2::3])
+    n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)
+    pv0 = _seq_sum(model.pv(x[0::3]))
+
+    times = [0.0]
+    snaps_p = list(x[0::3])
+    snaps_sw = list(x[1::3])
+    snaps_sg = list(x[2::3])
+    history: list[HistRow] = []
+    steps: list[StepRow] = []
+    cum_o = cum_w = cum_g = 0.0
+
+    t = 0.0
+    dt = min(cfg.dt_init_day, cfg.dt_max_day, cfg.t_end_day)
+    converged = True
+
+    h0 = _make_hist(model, x, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    h0.np_o_stb = h0.np_w_stb = h0.np_g_scf = 0.0
+    history.append(h0)
+
+    step_no = 0
+    while t < cfg.t_end_day - 1e-12:
+        step_no += 1
+        dt = min(dt, cfg.t_end_day - t)
+        out = newton_step(model, x, dt)
+
+        if not out.success:
+            steps.append(StepRow(step=step_no, t_day=t, dt_day=dt, accepted=False,
+                                 newton_iter=out.n_iter, eta_r=out.eta, reason=out.reason,
+                                 linear_iter=out.lin_iter, iters=out.logs))
+            dt *= cfg.f_cut
+            if dt < cfg.dt_min_day:
+                message = f"Gagal pada t = {t:.4f} hari: dt < dt_min ({out.reason})"
+                summary = _make_summary(history, steps, pv0, n0_o, n0_w, n0_g)
+                return SimResult(
+                    nx=cfg.nx, ny=cfg.ny, times=times, p=snaps_p, sw=snaps_sw, sg=snaps_sg,
+                    history=history, steps=steps, summary=summary, jacobian=None,
+                    message=message, converged=False, elapsed_ms=elapsed(),
+                )
+            continue
+
+        x = out.x
+        t += dt
+        p_now, sw_now, sg_now = x[0::3].copy(), x[1::3].copy(), x[2::3].copy()
+        qo_v, qw_v, qg_v = model.well_rates(p_now, sw_now, sg_now)
+        qo, qw, qg = _seq_sum(qo_v), _seq_sum(qw_v), _seq_sum(qg_v)
+        cum_o += qo * dt
+        cum_w += qw * dt
+        cum_g += qg * dt
+        ao, aw, ag = model.inventory(p_now, sw_now, sg_now)
+        n_o, n_w, n_g = _seq_sum(ao), _seq_sum(aw), _seq_sum(ag)
+        # galat neraca massa: inventaris sekarang vs awal + kumulatif sumur
+        e_o = 100.0 * abs(n_o - n0_o - cum_o) / max(abs(n0_o), abs(cum_o), 1.0)
+        e_w = 100.0 * abs(n_w - n0_w - cum_w) / max(abs(n0_w), abs(cum_w), 1.0)
+        e_g = 100.0 * abs(n_g - n0_g - cum_g) / max(abs(n0_g), abs(cum_g), 1.0)
+
+        times.append(t)
+        snaps_p.extend(p_now)
+        snaps_sw.extend(sw_now)
+        snaps_sg.extend(sg_now)
+
+        h = _make_hist(model, x, t, dt, out.n_iter, out.eta, e_o, e_w, e_g, cum_o)
+        h.np_o_stb, h.np_w_stb, h.np_g_scf = -cum_o, -cum_w, -cum_g
+        h.qo_stbd, h.qw_stbd, h.qg_scfd = qo, qw, qg
+        history.append(h)
+        steps.append(StepRow(step=step_no, t_day=t, dt_day=dt, accepted=True,
+                             newton_iter=out.n_iter, eta_r=out.eta, reason=out.reason,
+                             linear_iter=out.lin_iter, iters=out.logs))
+
+        dt = min(cfg.f_grow * dt, cfg.dt_max_day, cfg.t_end_day - t)
+        if dt < cfg.dt_min_day and t < cfg.t_end_day - 1e-12:
+            dt = cfg.dt_min_day
+
+    message = f"Selesai t = {t:.3f} hari" if t >= cfg.t_end_day - 1e-9 else f"Berhenti pada t = {t:.3f} hari"
+    summary = _make_summary(history, steps, pv0, n0_o, n0_w, n0_g)
+    jdt = history[-1].dt_day if history else 1.0
+    jac = _build_jacobian_view(model, x, jdt)
+    return SimResult(
+        nx=cfg.nx, ny=cfg.ny, times=times, p=snaps_p, sw=snaps_sw, sg=snaps_sg,
+        history=history, steps=steps, summary=summary, jacobian=jac,
+        message=message, converged=converged, elapsed_ms=elapsed(),
+    )
