@@ -1,7 +1,7 @@
 # simres_py
 
-Port Python dari seluruh kode perhitungan mesin simulasi di `simres-desktop/src-tauri/src/sim.rs`
-(black oil 3 fasa 2D, fully implicit, Jacobian numerik berwarna, LU pita, Newton adaptif).
+Mesin hitung aplikasi desktop (black oil 3 fasa 2D, fully implicit, low order, Jacobian numerik berwarna, LU pita, Newton adaptif).
+Fisika dan workflow mengikuti notebook `Simulator_Reservoir_BlackOil_Mini` (bukan lagi port apa adanya dari `sim.rs`).
 Folder `simres2d/` (model Python asli, satu sumur) tidak diubah.
 
 | Modul | Isi (padanan di sim.rs) |
@@ -10,7 +10,7 @@ Folder `simres2d/` (model Python asli, satu sumur) tidak diubah.
 | `params.py` | `SimParams` (menerima JSON camelCase dari UI), struct hasil |
 | `band.py` | `BandMatrix`: LU pita tanpa pivoting, equilibrasi baris |
 | `model.py` | `Grid`, `Model`: pv, relperm tabel/Corey, sumur rate/BHP, residual, Jacobian 27 warna |
-| `newton.py` | `newton_step`: line search 18 kali, batas dp/ds per iterasi |
+| `newton.py` | `newton_step`: Newton murni, MaxResidErr tak berdimensi, batas dp/dS per langkah waktu |
 | `simulate.py` | validasi, loop waktu adaptif, neraca massa, ringkasan, tampilan Jacobian |
 
 ## Pakai
@@ -34,8 +34,8 @@ print(r.summary.final_p_well, r.to_dict()["summary"]["finalPWell"])
 python -m pytest simres_py -q
 ```
 
-Mencakup padanan semua tes Rust (5x5: Np = 18000 STB, p sumur 2867,74 psia, 44 langkah diterima,
-galat massa < 1e-6 %), validasi input, tabel kustom, injektor, Corey, dua sumur, kontrol BHP.
+Mencakup base case 5x5 (Np = 18000 STB, p sumur 2835,30 psia, 48 langkah diterima), validasi input, tabel kustom,
+injektor, Corey + Stone II, Peaceman, volume pori linear, dua sumur, kontrol BHP, solver iteratif.
 
 ## Catatan
 

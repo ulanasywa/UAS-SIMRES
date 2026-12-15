@@ -1,9 +1,13 @@
 # SimRes 2D Desktop
 
 Aplikasi desktop simulator reservoir black oil tiga fasa 2D dengan **Tauri 2 + React 18 + Rust + Three.js**.
-Mesin simulasi diport penuh ke Rust, jadi aplikasi tidak membutuhkan Python saat dijalankan.
+Perhitungan dilakukan oleh paket Python `simres_py/` (di root repo) yang dipanggil Tauri lewat stdin/stdout,
+jadi **aplikasi membutuhkan Python 3 dan numpy** di laptop yang menjalankannya (lihat README di root repo).
 
 ## 1. Menjalankan aplikasi
+
+Prasyarat: Python 3 di PATH dan `pip install numpy`. Folder `simres_py/` harus tetap berada di root repo
+(`app/` -> `simres-desktop/` -> root); aplikasi mencarinya otomatis, atau set env `SIMRES_PY_DIR` dan `SIMRES_PYTHON`.
 
 Versi siap pakai ada di `app/`:
 
@@ -108,7 +112,7 @@ terlihat walaupun tekanan berubah sedikit.
 
 ## 3. Mesin simulasi Rust
 
-Modul utama: `src-tauri/src/sim.rs`.
+Mesin hitung: paket Python `../simres_py`, dipanggil dari `src-tauri/src/pyengine.rs`. `sim.rs` (port Rust lama) tidak dipakai lagi.
 
 - Black oil tiga fasa, unknown $p$, $S_w$, $S_g$, dengan $S_o = 1 - S_w - S_g$.
 - Fully implicit backward Euler, beda hingga dua titik, upstream weighting.
