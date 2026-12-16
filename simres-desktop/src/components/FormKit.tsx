@@ -7,8 +7,8 @@ import "../gridform.css";
 
 /* ------------------------------------------------------- simbol bersubskrip */
 /** Ubah "S_w0", "c_r", dan juga "Sw" / "Sg" / "So" polos menjadi huruf dengan subskrip (tanpa garis bawah). */
-const SYM_SPLIT = /((?<![A-Za-z])Δ?S[wgo](?![A-Za-z0-9])|[A-Za-zαβδΔφμρ]+_[A-Za-z0-9]+)/g;
-const SYM_PART = /^(Δ?S)([wgo])$|^([A-Za-zαβδΔφμρ]+)_([A-Za-z0-9]+)$/;
+const SYM_SPLIT = /((?<![A-Za-z])Δ?S[wgo](?![A-Za-z0-9])|[A-Za-z\u0370-\u03FF]+_[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)/g;
+const SYM_PART = /^(Δ?S)([wgo])$|^([A-Za-z\u0370-\u03FF]+)_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)$/;
 export function Sym({ children }: { children: string }) {
   return (
     <>
@@ -172,7 +172,7 @@ export function Field({
         <span className="gf-name">
           <Sym>{info.symbol}</Sym>
         </span>
-        <span className="gf-sub">{info.title}</span>
+        <span className="gf-sub"><Sym>{info.title}</Sym></span>
         <InfoButton info={info} active={active === k} onClick={() => onInfo(k)} />
       </div>
       {children}
@@ -250,7 +250,7 @@ export function InfoDrawer({
           <Sym>{entry.symbol}</Sym>
         </span>
         <div className="info-title">
-          <h2>{entry.title}</h2>
+          <h2><Sym>{entry.title}</Sym></h2>
           {entry.unit ? <span>Satuan: {entry.unit}</span> : null}
         </div>
         <button type="button" className="info-close" onClick={onClose} aria-label="Tutup panel">
@@ -259,7 +259,7 @@ export function InfoDrawer({
       </div>
 
       <div className="info-body" key={entry.key}>
-        <p className="info-what">{entry.what}</p>
+        <p className="info-what"><Sym>{entry.what}</Sym></p>
 
         {entry.code.map((b, i) => (
           <CodeView block={b} key={i} />
@@ -269,7 +269,7 @@ export function InfoDrawer({
           <h4>Cara kerjanya</h4>
           <ol>
             {entry.how.map((h, i) => (
-              <li key={i}>{h}</li>
+              <li key={i}><Sym>{h}</Sym></li>
             ))}
           </ol>
         </section>

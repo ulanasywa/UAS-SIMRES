@@ -29,6 +29,9 @@ PVT_BW = [
     1.03546557, 1.03237563, 1.02928569, 1.01692593,
 ]
 MUW = 0.31
+CO_REF = 1.47e-5  # kompresibilitas oil undersaturated (1/psi), sheet REF xlsm (COREF)
+CW_REF = 3.0e-6  # kompresibilitas air (1/psi), sheet REF xlsm (CWREF)
+PB_REF = 4014.5  # bubble point bawaan (psia), sheet REF xlsm (PB)
 
 SWOF_SW = [0.0, 0.9999, 1.0]
 SWOF_KROW = [1.0, 1.0, 0.0]
@@ -165,6 +168,8 @@ class Tables:
                 _check_positive("PVT", col, v)
             if np.any(~np.isfinite(t.rso)) or np.any(t.rso < 0.0):
                 raise SimError("Rso pada tabel PVT tidak boleh negatif")
+            if np.any(np.diff(t.rso) <= 0.0):
+                raise SimError("Rso pada tabel PVT harus naik tegas terhadap tekanan (dipakai untuk fasa undersaturated)")
         if cfg.swof is not None:
             rows = cfg.swof
             t.sw, t.krow, t.krw = _col(rows, "sw"), _col(rows, "krow"), _col(rows, "krw")
@@ -186,6 +191,14 @@ class Tables:
     @property
     def p_max(self) -> float:
         return float(self.p[-1])
+
+    def rs_sat(self, p):
+        """Kelarutan gas jenuh Rso(p) dari tabel saturated (scf/STB)."""
+        return interp(self.p, self.rso, p)
+
+    def p_of_rs(self, rs):
+        """Kebalikan Rso(p): tekanan bubble point sel undersaturated yang gasnya terlarut sebesar rs."""
+        return interp(self.rso, self.p, rs)
 
     def props(self, p) -> Props:
         loc = _Loc(self.p, p)  # satu pencarian posisi untuk ketujuh kolom

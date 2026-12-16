@@ -48,7 +48,7 @@ export const PVT_SAT: PvtRow[] = [
   { p: 9014.7, bo: 2.353, muo: 0.203, rso: 2984, bgRcf: 0.00216739, mug: 0.047, bw: 1.01692593, muw: 0.31, rsw: 0 },
 ];
 
-function interp(rows: PvtRow[], p: number, key: "bo" | "rso" | "bw"): number {
+function interp(rows: PvtRow[], p: number, key: "bo" | "rso" | "bw" | "muo"): number {
   for (let i = 0; i < rows.length - 1; i++) {
     const a = rows[i];
     const b = rows[i + 1];
@@ -63,28 +63,30 @@ function interp(rows: PvtRow[], p: number, key: "bo" | "rso" | "bw"): number {
 export interface UnderRow {
   p: number;
   bo: number;
+  muo: number;
   rso: number;
   bw: number;
   muw: number;
 }
 
 /**
- * Fluid properties undersaturated (p >= Pb). TIDAK ada di xlsm dan tidak dipakai
- * mesin simulasi. Dihitung dari nilai jenuh di Pb (interpolasi linear tabel PVT)
+ * Fluid properties undersaturated (p >= Pb). TIDAK ada di xlsm; mesin (simres_py/model.py, Model.fluid)
+ * menghitungnya dengan rumus yang sama dari nilai jenuh di Pb (interpolasi linear tabel PVT)
  * dan kompresibilitas sheet REF:
- *   Bo(p) = Bo(Pb) exp[-c_o (p - Pb)],  Bw(p) = Bw(Pb) exp[-c_w (p - Pb)],  Rso = Rso(Pb).
+ *   Bo(p) = Bo(Pb) exp[-c_o (p - Pb)],  Bw(p) = Bw(Pb) exp[-c_w (p - Pb)],  Rso = Rso(Pb),  mu_o = mu_o(Pb).
  */
-export function underRows(rows: PvtRow[] = PVT_SAT): UnderRow[] {
+export function underRows(rows: PvtRow[] = PVT_SAT, pb: number = REF.PB): UnderRow[] {
   if (rows.length < 2) return [];
-  const pb = REF.PB;
   const bob = interp(rows, pb, "bo");
   const rsb = interp(rows, pb, "rso");
   const bwb = interp(rows, pb, "bw");
+  const muob = interp(rows, pb, "muo");
   const muw = rows[rows.length - 1].muw;
-  const ps = [pb, 5014.7, 6014.7, 7014.7, 8014.7, 9014.7];
+  const ps = [pb, ...[5014.7, 6014.7, 7014.7, 8014.7, 9014.7].filter((p) => p > pb)];
   return ps.map((p) => ({
     p,
     bo: bob * Math.exp(-REF.COREF * (p - pb)),
+    muo: muob,
     rso: rsb,
     bw: bwb * Math.exp(-REF.CWREF * (p - pb)),
     muw,
@@ -165,6 +167,9 @@ export function pvtIssues(rows: PvtRow[]): string[] {
     if (rows.some((r) => !finite(f(r)) || f(r) <= 0)) out.push(`${n} harus positif.`);
   }
   if (rows.some((r) => !finite(r.rso) || r.rso < 0)) out.push("Rso tidak boleh negatif.");
+  else if (rows.some((r, i) => i > 0 && r.rso <= rows[i - 1].rso)) {
+    out.push("Rso harus naik tegas terhadap tekanan (dipakai mesin untuk fasa undersaturated).");
+  }
   return out;
 }
 

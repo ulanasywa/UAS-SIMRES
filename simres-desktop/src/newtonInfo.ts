@@ -12,14 +12,14 @@ const CONVERGE = {
   label: "newton.py · newton_step",
   lang: "py" as const,
   src: `if eta <= cfg.tol_res:
-    return _check_step_limits(cfg, xn, x, k, eta, "konvergen", logs, lin_total)`,
+    return _check_step_limits(model, xn, satn, x, sat, k, eta, "konvergen", logs, lin_total)`,
 };
 
 const CLIP = {
   label: "newton.py · _check_step_limits",
   lang: "py" as const,
   src: `if dp > cfg.dp_max_iter_psia or dsw > cfg.ds_max_iter or dsg > cfg.ds_max_iter:
-    return NewtonOut(False, x, k, eta, why, logs, lin_iter=lin_total)  # Δt dipotong`,
+    return NewtonOut(False, x, sat, k, eta, why, logs, lin_iter=lin_total)  # Δt dipotong`,
 };
 
 export const NEWTON_INFO: InfoEntry[] = [
@@ -33,7 +33,7 @@ export const NEWTON_INFO: InfoEntry[] = [
         label: "newton.py · newton_step",
         lang: "py",
         src: `if k >= cfg.newton_max_iter:
-    return NewtonOut(False, x, k, eta, "batas iterasi Newton", logs, lin_iter=lin_total)
+    return NewtonOut(False, x, sat, k, eta, "batas iterasi Newton", logs, lin_iter=lin_total)
 k += 1  # satu iterasi Newton lagi`,
         hl: [1, 2],
       },
@@ -55,7 +55,7 @@ k += 1  # satu iterasi Newton lagi`,
         label: "newton.py · newton_step",
         lang: "py",
         src: `# eps = dt * |R_p| * B_p / Vp, maksimum di semua sel dan fasa (o, w, g)
-eta = model.resid_error(r, x, dt)
+eta = model.resid_error(r, x, sat, dt)
 if eta <= cfg.tol_res:
     # konvergen`,
         hl: [2, 3],

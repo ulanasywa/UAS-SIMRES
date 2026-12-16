@@ -1,8 +1,13 @@
 export const PALETTES: Record<string, string[]> = {
-  p: ["#0b1d4d", "#1d4ed8", "#0ea5e9", "#34d399", "#fde047"],
-  so: ["#1e1b4b", "#7c3aed", "#db2777", "#f59e0b", "#fde68a"],
-  sw: ["#082f49", "#0369a1", "#38bdf8", "#bae6fd", "#f0f9ff"],
-  sg: ["#052e16", "#166534", "#22c55e", "#a3e635", "#f7fee7"],
+  // tekanan: skala viridis (seragam secara persepsi, ramah buta warna), rendah = ungu tua, tinggi = kuning
+  p: ["#440154", "#472d7b", "#3b528b", "#2c728e", "#21918c", "#28ae80", "#5ec962", "#addc30", "#fde725"],
+  // heatmap Jacobian: viridis, kecil = ungu tua, besar = kuning (sel nol dibiarkan putih)
+  jac: ["#440154", "#472d7b", "#3b528b", "#2c728e", "#21918c", "#28ae80", "#5ec962", "#addc30", "#fde725"],
+  // oil: cokelat tua → amber → krem (warna minyak)
+  so: ["#3a1e0b", "#7a4413", "#bf7a1c", "#e6ae4a", "#f7e3b0"],
+  sw: ["#0c2d57", "#0369a1", "#06b6d4", "#2dd4bf", "#99f6e4"],
+  // gas: hijau tua kebiruan → hijau lembut → krem kehijauan
+  sg: ["#12332b", "#1e6f55", "#49a878", "#a3d49a", "#eef5cf"],
   dso: ["#7f1d1d", "#ef4444", "#f59e0b", "#fde68a", "#f8fafc"],
   dp: ["#f8fafc", "#fde68a", "#fb923c", "#ef4444", "#7f1d1d"],
 };
@@ -36,7 +41,7 @@ export function cssAt(t: number, palette: string): string {
 }
 
 export function gradientCss(palette: string): string {
-  return `linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1]
+  return `linear-gradient(90deg, ${Array.from({ length: 17 }, (_, k) => k / 16)
     .map((t) => cssAt(t, palette))
     .join(",")})`;
 }

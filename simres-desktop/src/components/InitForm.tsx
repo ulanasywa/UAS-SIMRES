@@ -34,7 +34,7 @@ export default function InitForm({
   const dash = "–";
 
   return (
-    <div className={`gf${entry ? " has-info" : ""}`}>
+    <div className={`gf gf-init${entry ? " has-info" : ""}`}>
       <section className="gf-section">
         <header>
           <h3>Kondisi awal</h3>

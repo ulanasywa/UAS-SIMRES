@@ -149,7 +149,6 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
       <div className="cn-sum">
         <div><span>Koneksi antar blok</span><b>{nInt(nx_conn + ny_conn)} <em><i style={{ color: CX }}>x {nInt(nx_conn)}</i> · <i style={{ color: CY }}>y {nInt(ny_conn)}</i></em></b></div>
         <div><span>Batas luar</span><b>No-flow</b></div>
-        <div><span>Transmissibility</span><b>Rata-rata harmonik</b></div>
         <div><span>Pembobotan fluks</span><b>Upstream</b></div>
       </div>
 

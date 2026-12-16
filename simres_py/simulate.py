@@ -25,6 +25,10 @@ def _validate(cfg: SimParams, tables: Tables) -> None:
         raise SimError("Saturasi awal tidak valid")
     if cfg.p0_psia < pmin or cfg.p0_psia > pmax:
         raise SimError("p0 di luar domain PVT")
+    if cfg.pb_psia <= 0.0:
+        raise SimError("Bubble point Pb harus positif")
+    if cfg.co_psi_inv < 0.0 or cfg.cw_psi_inv < 0.0:
+        raise SimError("Kompresibilitas c_o dan c_w tidak boleh negatif")
     if cfg.linear_solver not in ("direct", "gmres", "bicgstab"):
         raise SimError("Solver linear harus direct, gmres, atau bicgstab")
     if cfg.tol_linear <= 0.0 or cfg.linear_max_iter < 1 or cfg.linear_restart < 1:
@@ -73,18 +77,18 @@ def _validate(cfg: SimParams, tables: Tables) -> None:
         taken.add((w["i"], w["j"]))
 
 
-def _make_hist(model: Model, x: np.ndarray, t: float, dt: float, iters: int, eta: float,
+def _make_hist(model: Model, x: np.ndarray, sat: np.ndarray, t: float, dt: float, iters: int, eta: float,
                e_o: float, e_w: float, e_g: float, cum_o: float) -> HistRow:
     n = model.grid.n
-    p, sw, sg = x[0::3], x[1::3], x[2::3]
-    qo_v, qw_v, qg_v = model.well_rates(p, sw, sg)
+    p = x[0::3]
+    qo_v, qw_v, qg_v = model.well_rates(x, sat)
     return HistRow(
         t_day=t, dt_day=dt, newton_iter=iters, eta_r=eta,
         p_well=float(p[model.grid.well]), p_avg=_seq_sum(p) / n,
         p_min=float(p.min()), p_max=float(p.max()),
         qo_stbd=_seq_sum(qo_v), qw_stbd=_seq_sum(qw_v), qg_scfd=_seq_sum(qg_v),
         np_o_stb=-cum_o, np_w_stb=0.0, np_g_scf=0.0,
-        e_o_pct=e_o, e_w_pct=e_w, e_g_pct=e_g,
+        e_o_pct=e_o, e_w_pct=e_w, e_g_pct=e_g, n_undersat=int(np.count_nonzero(~sat)),
     )
 
 
@@ -115,16 +119,16 @@ def _make_summary(history: list[HistRow], steps: list[StepRow], pv0: float,
     )
 
 
-def _build_jacobian_view(model: Model, x: np.ndarray, dt: float) -> Optional[JacobianOut]:
+def _build_jacobian_view(model: Model, x: np.ndarray, sat: np.ndarray, dt: float) -> Optional[JacobianOut]:
     """Jacobian penuh untuk heatmap UI; dilewati bila lebih dari 300 unknown."""
     nb = model.grid.n
     dim = 3 * nb
     if dim > 300:
         return None
-    an = model.inventory(x[0::3], x[1::3], x[2::3])
+    an = model.inventory(x, sat)
     dtj = max(dt, 1.0e-6)
-    r = model.residual(x, an, dtj)
-    j = model.jacobian(x, an, dtj, r)
+    r = model.residual(x, sat, an, dtj)
+    j = model.jacobian(x, sat, an, dtj, r)
 
     v = j.a.copy()
     nnz = int(np.count_nonzero(np.abs(v) > 1.0e-30))
@@ -158,15 +162,15 @@ def simulate(cfg: SimParams) -> SimResult:
     model = Model(cfg, tables)
     n = model.grid.n
 
-    x = model.initial_state()
-    ao0, aw0, ag0 = model.inventory(x[0::3], x[1::3], x[2::3])
+    x, sat = model.initial_state()
+    ao0, aw0, ag0 = model.inventory(x, sat)
     n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)
     pv0 = _seq_sum(model.pv(x[0::3]))
 
     times = [0.0]
     snaps_p = list(x[0::3])
     snaps_sw = list(x[1::3])
-    snaps_sg = list(x[2::3])
+    snaps_sg = list(model.sg_of(x, sat))
     history: list[HistRow] = []
     steps: list[StepRow] = []
     cum_o = cum_w = cum_g = 0.0
@@ -175,15 +179,16 @@ def simulate(cfg: SimParams) -> SimResult:
     dt = min(cfg.dt_init_day, cfg.dt_max_day, cfg.t_end_day)
     converged = True
 
-    h0 = _make_hist(model, x, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    h0 = _make_hist(model, x, sat, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0)
     h0.np_o_stb = h0.np_w_stb = h0.np_g_scf = 0.0
     history.append(h0)
 
+    stop_msg = ""
     step_no = 0
     while t < cfg.t_end_day - 1e-12:
         step_no += 1
         dt = min(dt, cfg.t_end_day - t)
-        out = newton_step(model, x, dt)
+        out = newton_step(model, x, sat, dt)
 
         if not out.success:
             steps.append(StepRow(step=step_no, t_day=t, dt_day=dt, accepted=False,
@@ -192,6 +197,17 @@ def simulate(cfg: SimParams) -> SimResult:
             dt *= cfg.f_cut
             if dt < cfg.dt_min_day:
                 message = f"Gagal pada t = {t:.4f} hari: dt < dt_min ({out.reason})"
+                p_lo = float(model.tables.p[0])
+                so_all = 1.0 - x[1::3] - model.sg_of(x, sat)
+                kro_all = model.relperm(x[1::3], model.sg_of(x, sat))[0]
+                w = model.grid.well
+                if cfg.well_type == "oil_producer" and (float(kro_all[w]) < 0.02 or float(x[0::3].min()) <= 1.02 * p_lo):
+                    message += (
+                        f". Laju oil sumur tidak bisa dipenuhi: oil hampir tidak bergerak di blok sumur "
+                        f"(So = {float(so_all[w]):.2f}, Kro = {float(kro_all[w]):.4f}), sehingga tekanan sel sumur "
+                        f"terus turun menuju batas bawah tabel PVT ({p_lo:g} psia). "
+                        "Kecilkan laju produksi, atau naikkan So awal (kurangi Sg0)."
+                    )
                 summary = _make_summary(history, steps, pv0, n0_o, n0_w, n0_g)
                 return SimResult(
                     nx=cfg.nx, ny=cfg.ny, times=times, p=snaps_p, sw=snaps_sw, sg=snaps_sg,
@@ -200,15 +216,15 @@ def simulate(cfg: SimParams) -> SimResult:
                 )
             continue
 
-        x = out.x
+        x, sat = out.x, out.sat
         t += dt
-        p_now, sw_now, sg_now = x[0::3].copy(), x[1::3].copy(), x[2::3].copy()
-        qo_v, qw_v, qg_v = model.well_rates(p_now, sw_now, sg_now)
+        p_now, sw_now, sg_now = x[0::3].copy(), x[1::3].copy(), model.sg_of(x, sat)
+        qo_v, qw_v, qg_v = model.well_rates(x, sat)
         qo, qw, qg = _seq_sum(qo_v), _seq_sum(qw_v), _seq_sum(qg_v)
         cum_o += qo * dt
         cum_w += qw * dt
         cum_g += qg * dt
-        ao, aw, ag = model.inventory(p_now, sw_now, sg_now)
+        ao, aw, ag = model.inventory(x, sat)
         n_o, n_w, n_g = _seq_sum(ao), _seq_sum(aw), _seq_sum(ag)
         # galat neraca massa: inventaris sekarang vs awal + kumulatif sumur
         e_o = 100.0 * abs(n_o - n0_o - cum_o) / max(abs(n0_o), abs(cum_o), 1.0)
@@ -220,7 +236,7 @@ def simulate(cfg: SimParams) -> SimResult:
         snaps_sw.extend(sw_now)
         snaps_sg.extend(sg_now)
 
-        h = _make_hist(model, x, t, dt, out.n_iter, out.eta, e_o, e_w, e_g, cum_o)
+        h = _make_hist(model, x, sat, t, dt, out.n_iter, out.eta, e_o, e_w, e_g, cum_o)
         h.np_o_stb, h.np_w_stb, h.np_g_scf = -cum_o, -cum_w, -cum_g
         h.qo_stbd, h.qw_stbd, h.qg_scfd = qo, qw, qg
         history.append(h)
@@ -228,14 +244,27 @@ def simulate(cfg: SimParams) -> SimResult:
                              newton_iter=out.n_iter, eta_r=out.eta, reason=out.reason,
                              linear_iter=out.lin_iter, iters=out.logs))
 
+        # sel penuh air (So = 0): persamaan oil sel itu tidak punya turunan lagi, Jacobian singular.
+        # Terjadi bila air tidak bisa keluar dari sel, mis. tabel Kr dengan Krw = 0 sampai Sw hampir 1.
+        so_now = 1.0 - sw_now - sg_now
+        if so_now.min() <= 1.0e-9 and t < cfg.t_end_day - 1e-12:
+            b = int(np.argmin(so_now))
+            stop_msg = (
+                f"Berhenti pada t = {t:.3f} hari: sel ({b % cfg.nx + 1}, {b // cfg.nx + 1}) penuh air (So = 0) sehingga "
+                "simulasi tidak bisa dilanjutkan. Air tidak bisa keluar dari sel itu: periksa tabel Kr "
+                "(Krw = 0 sampai Sw hampir 1 membuat air tertahan di sel injektor), atau gunakan Kr Corey."
+            )
+            converged = False
+            break
+
         dt = min(cfg.f_grow * dt, cfg.dt_max_day, cfg.t_end_day - t)
         if dt < cfg.dt_min_day and t < cfg.t_end_day - 1e-12:
             dt = cfg.dt_min_day
 
-    message = f"Selesai t = {t:.3f} hari" if t >= cfg.t_end_day - 1e-9 else f"Berhenti pada t = {t:.3f} hari"
+    message = stop_msg or (f"Selesai t = {t:.3f} hari" if t >= cfg.t_end_day - 1e-9 else f"Berhenti pada t = {t:.3f} hari")
     summary = _make_summary(history, steps, pv0, n0_o, n0_w, n0_g)
     jdt = history[-1].dt_day if history else 1.0
-    jac = _build_jacobian_view(model, x, jdt)
+    jac = _build_jacobian_view(model, x, sat, jdt)
     return SimResult(
         nx=cfg.nx, ny=cfg.ny, times=times, p=snaps_p, sw=snaps_sw, sg=snaps_sg,
         history=history, steps=steps, summary=summary, jacobian=jac,

@@ -86,11 +86,25 @@ export default function Reservoir3D(props: Props) {
       0.1,
       100,
     );
-    camera.position.set(9.5, 10.2, 11.8);
-    camera.lookAt(0, 2.0, 0);
+    // Kamera awal: seluruh balok muat dan berada di tengah untuk rasio kanvas berapa pun.
+    // Jarak dari bola pembatas balok dan sudut pandang terkecil (vertikal atau horizontal).
+    const blockH = thick * props.thicknessScale;
+    const tgtY = blockH * 0.45;
+    const R = Math.hypot(sizeX / 2, sizeY / 2, blockH / 2);
+    const vFov = (camera.fov * Math.PI) / 180;
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+    const fitDist = Math.min(30, (R / Math.sin(Math.min(vFov, hFov) / 2)) * 0.9);
+    const az = (38 * Math.PI) / 180;
+    const elev = (34 * Math.PI) / 180;
+    camera.position.set(
+      fitDist * Math.cos(elev) * Math.sin(az),
+      tgtY + fitDist * Math.sin(elev),
+      fitDist * Math.cos(elev) * Math.cos(az),
+    );
+    camera.lookAt(0, tgtY, 0);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 2.0, 0);
+    controls.target.set(0, tgtY, 0);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.autoRotateSpeed = 0.55;
@@ -293,7 +307,7 @@ export default function Reservoir3D(props: Props) {
       }
       for (const sc of sideCells) {
         const val = cur[sc.k] ?? 0;
-        for (let v = 0; v < 4; v++) setCol(sideColArr, sc.start + v, val, v < 2 ? 1 : 0.22);
+        for (let v = 0; v < 4; v++) setCol(sideColArr, sc.start + v, val, v < 2 ? 1 : 0.72);
       }
       topColAttr.needsUpdate = true;
       sideColAttr.needsUpdate = true;

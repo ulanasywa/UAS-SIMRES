@@ -78,13 +78,19 @@ for j in range(ny):
       {
         label: "model.py · Model.initial_state",
         lang: "py",
-        src: `def initial_state(self) -> np.ndarray:
-    x = np.zeros(3 * self.grid.n)
+        src: `def initial_state(self):
+    n = self.grid.n
+    x = np.zeros(3 * n)
     x[0::3] = self.cfg.p0_psia
     x[1::3] = self.cfg.sw0
-    x[2::3] = self.cfg.sg0
-    return x`,
-        hl: [2],
+    if self.initial_undersat():  # p0 > Pb dan sg0 = 0: semua sel undersaturated
+        sat = np.zeros(n, dtype=bool)
+        x[2::3] = rs_sat(Pb)  # Rso, gas terlarut penuh; Sg = 0
+    else:
+        sat = np.ones(n, dtype=bool)
+        x[2::3] = self.cfg.sg0  # Sg
+    return x, sat`,
+        hl: [3],
       },
     ],
     how: [

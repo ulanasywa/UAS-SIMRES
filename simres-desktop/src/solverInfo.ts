@@ -21,7 +21,7 @@ export const SOLVER_INFO: InfoEntry[] = [
         lang: "py",
         src: `if cfg.linear_solver == "direct":
     if not j.factor():
-        return NewtonOut(False, x, k - 1, eta, "faktorisasi LU pita gagal (pivot nol)", logs, lin_iter=lin_total)
+        return NewtonOut(False, x, sat, k - 1, eta, "faktorisasi LU pita gagal (pivot nol)", logs, lin_iter=lin_total)
     dx = j.solve_factored(rhs)`,
         hl: [2, 4],
       },
@@ -56,7 +56,7 @@ export const SOLVER_INFO: InfoEntry[] = [
         src: `sol = solve_iterative(j, rhs, cfg.linear_solver, cfg.tol_linear, cfg.linear_max_iter, cfg.linear_restart)
 lin_total += sol.iters
 if not sol.converged:
-    return NewtonOut(False, x, k - 1, eta, f"solver iteratif tidak konvergen ({sol.rel_res:.2e})", logs, lin_iter=lin_total)
+    return NewtonOut(False, x, sat, k - 1, eta, f"solver iteratif tidak konvergen ({sol.rel_res:.2e})", logs, lin_iter=lin_total)
 dx = sol.x`,
         hl: [1, 2, 3, 5],
       },

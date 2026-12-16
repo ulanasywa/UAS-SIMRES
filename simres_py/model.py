@@ -1,7 +1,13 @@
 """Grid dan Model: properti sel, relperm, sumur, residual, dan Jacobian numerik berwarna.
 
 Padanan struct `Grid` dan `Model` di sim.rs. Variabel unknown per sel disusun berurutan
-x = [p0, Sw0, Sg0, p1, Sw1, Sg1, ...], sel (i, j) bernomor i + nx*j.
+x = [p0, Sw0, X0, p1, Sw1, X1, ...], sel (i, j) bernomor i + nx*j.
+
+Variabel ketiga X bergantung pada fasa sel (primary variable switching, array `sat` bertipe bool):
+  - saturated   (sat = True):  X = Sg, properti oil dari tabel saturated terhadap p;
+  - undersaturated (sat = False): X = Rso (scf/STB), Sg = 0, Bo(p) = Bo(Pb_sel) exp[-c_o (p - Pb_sel)],
+    Pb_sel = tekanan tempat tabel saturated memberi Rso = X, mu_o = mu_o(Pb_sel).
+Kedua formulasi bernilai sama di batas (Sg = 0, Rso = Rso(p)), jadi sel bisa berpindah fasa tanpa lompatan.
 """
 from __future__ import annotations
 
@@ -12,7 +18,7 @@ import numpy as np
 
 from .band import BandMatrix
 from .params import SimParams, extra_well_cfgs
-from .tables import ALPHA_C, BETA_C, TINY, Tables, interp
+from .tables import ALPHA_C, BETA_C, TINY, Props, Tables, interp
 
 Inventory = tuple[np.ndarray, np.ndarray, np.ndarray]
 
@@ -140,23 +146,72 @@ class Model:
         krog = c["kro0"] * frac(1.0 - sg - c["swc"] - c["sorg"], 1.0 - c["swc"] - c["sorg"]) ** c["nog"]
         return _stone2(krow, krw, krog, krg, c["kro0"])
 
+    # ------------------------------------------------------ fasa sel dan properti
+    @staticmethod
+    def sg_of(x: np.ndarray, sat: np.ndarray) -> np.ndarray:
+        """Saturasi gas bebas tiap sel: X bila saturated, 0 bila undersaturated."""
+        return np.where(sat, x[2::3], 0.0)
+
+    def rs_of(self, x: np.ndarray, sat: np.ndarray) -> np.ndarray:
+        """Rso tiap sel (scf/STB): X bila undersaturated, Rso(p) tabel bila saturated."""
+        return np.where(sat, self.tables.rs_sat(x[0::3]), x[2::3])
+
+    def fluid(self, x: np.ndarray, sat: np.ndarray):
+        """(p, Sw, Sg, Props) tiap sel, dengan properti oil dan air sesuai fasa sel."""
+        cfg = self.cfg
+        t = self.tables
+        p, sw = x[0::3], x[1::3]
+        sg = np.where(sat, x[2::3], 0.0)
+        f = t.props(p)
+
+        # air: Bw mengikuti tabel sampai Pb, di atas Pb mengembang menurut c_w
+        pb = cfg.pb_psia
+        bw = np.where(p > pb, float(t.props(pb).bw) * np.exp(-cfg.cw_psi_inv * (p - pb)), f.bw)
+
+        if sat.all():
+            return p, sw, sg, f._replace(bw=bw)
+
+        # oil undersaturated: Pb_sel dari Rso terlarut (X), Bo mengembang menurut c_o, mu_o tetap di Pb_sel
+        pbc = t.p_of_rs(x[2::3])
+        bo_u = interp(t.p, t.bo, pbc) * np.exp(-cfg.co_psi_inv * (p - pbc))
+        muo_u = interp(t.p, t.muo, pbc)
+        return p, sw, sg, Props(
+            bo=np.where(sat, f.bo, bo_u), bw=bw, bg=f.bg,
+            muo=np.where(sat, f.muo, muo_u), muw=f.muw, mug=f.mug,
+            rso=np.where(sat, f.rso, x[2::3]),
+        )
+
     # ---------------------------------------------------------- inventaris, awal
-    def inventory(self, p, sw, sg) -> Inventory:
+    def inventory(self, x: np.ndarray, sat: np.ndarray) -> Inventory:
         """Oil (STB), air (STB), dan gas total (scf, bebas + terlarut) tiap sel."""
+        p, sw, sg, f = self.fluid(x, sat)
         so = 1.0 - sw - sg
         pv = self.pv(p)
-        f = self.tables.props(p)
         ao = pv * so / f.bo
         aw = pv * sw / f.bw
         ag = pv * (sg / f.bg + f.rso * so / f.bo)
         return ao, aw, ag
 
-    def initial_state(self) -> np.ndarray:
-        x = np.zeros(3 * self.grid.n)
+    def initial_undersat(self) -> bool:
+        """p0 > Pb dan Sg0 = 0: tidak ada gas bebas, semua sel mulai undersaturated.
+
+        Sg0 > 0 berarti gas bebas memang ada, jadi oil sudah jenuh dan sel mulai saturated
+        dengan Sg0 apa adanya, walaupun p0 di atas Pb.
+        """
+        return self.cfg.p0_psia > self.cfg.pb_psia and self.cfg.sg0 <= 0.0
+
+    def initial_state(self) -> tuple[np.ndarray, np.ndarray]:
+        n = self.grid.n
+        x = np.zeros(3 * n)
         x[0::3] = self.cfg.p0_psia
         x[1::3] = self.cfg.sw0
-        x[2::3] = self.cfg.sg0
-        return x
+        if self.initial_undersat():
+            sat = np.zeros(n, dtype=bool)
+            x[2::3] = float(self.tables.rs_sat(self.cfg.pb_psia))  # gas terlarut penuh di Pb
+        else:
+            sat = np.ones(n, dtype=bool)
+            x[2::3] = self.cfg.sg0
+        return x, sat
 
     # -------------------------------------------------------------------- sumur
     def well_index(self) -> float:
@@ -166,10 +221,13 @@ class Model:
         rw = max(c.well_rw_ft, 1.0e-3)
         return 2.0 * math.pi * BETA_C * c.k_md * c.h_ft / (math.log(r0 / rw) + c.well_skin)
 
-    def well_rates(self, p, sw, sg) -> Inventory:
+    def well_rates(self, x: np.ndarray, sat: np.ndarray) -> Inventory:
         """Laju sumur per blok. Produksi bertanda negatif, injeksi positif (simple flowrate / BHP)."""
         c = self.cfg
         n = self.grid.n
+        p, sw, sg, f = self.fluid(x, sat)
+        kro_v, krw_v, krg_v = self.relperm(sw, sg)
+        krg_v = np.where(sat, krg_v, 0.0)  # tanpa gas bebas di sel undersaturated
         qo = np.zeros(n)
         qw = np.zeros(n)
         qg = np.zeros(n)
@@ -180,9 +238,8 @@ class Model:
         wells.extend(self.grid.extra)
 
         for w, wtype, rate, control, bhp in wells:
-            fl = self.tables.props(p[w])
-            fl = type(fl)(*(float(v) for v in fl))
-            kro, krw, krg = (float(v) for v in self.relperm(sw[w], sg[w]))
+            fl = Props(*(float(v[w]) for v in f))
+            kro, krw, krg = float(kro_v[w]), float(krw_v[w]), float(krg_v[w])
             lam_o = kro / (fl.muo * fl.bo)
             lam_w = krw / (fl.muw * fl.bw)
             lam_g = krg / (fl.mug * fl.bg)
@@ -216,15 +273,15 @@ class Model:
         return qo, qw, qg
 
     # ------------------------------------------------------------ persamaan sistem
-    def residual(self, x: np.ndarray, an: Inventory, dt: float) -> np.ndarray:
+    def residual(self, x: np.ndarray, sat: np.ndarray, an: Inventory, dt: float) -> np.ndarray:
         """Residual 3N: fluks antarsel (upstream) + sumur - akumulasi (backward Euler)."""
         n = self.grid.n
-        p, sw, sg = x[0::3], x[1::3], x[2::3]
+        p, sw, sg, f = self.fluid(x, sat)
 
         so = 1.0 - sw - sg
         pv = self.pv(p)
-        f = self.tables.props(p)
         kro, krw, krg = self.relperm(sw, sg)
+        krg = np.where(sat, krg, 0.0)  # tanpa gas bebas di sel undersaturated
         ao = pv * so / f.bo
         aw = pv * sw / f.bw
         ag = pv * (sg / f.bg + f.rso * so / f.bo)
@@ -248,16 +305,15 @@ class Model:
                 vals = np.stack([-flux, flux], axis=1).ravel()
                 np.add.at(r, 3 * self._edge_idx + comp, vals)
 
-        qo_v, qw_v, qg_v = self.well_rates(p, sw, sg)
+        qo_v, qw_v, qg_v = self.well_rates(x, sat)
         r[0::3] += qo_v - (ao - an[0]) / dt
         r[1::3] += qw_v - (aw - an[1]) / dt
         r[2::3] += qg_v - (ag - an[2]) / dt
         return r
 
-    def resid_error(self, r: np.ndarray, x: np.ndarray, dt: float) -> float:
+    def resid_error(self, r: np.ndarray, x: np.ndarray, sat: np.ndarray, dt: float) -> float:
         """Galat residual tak berdimensi (MaxResidErr): max dt |R_p| B_p / Vp di semua sel dan fasa."""
-        p = x[0::3]
-        f = self.tables.props(p)
+        p, _, _, f = self.fluid(x, sat)
         vp = self.pv(p)
         e = np.maximum.reduce([
             np.abs(r[0::3]) * f.bo, np.abs(r[1::3]) * f.bw, np.abs(r[2::3]) * f.bg,
@@ -265,10 +321,11 @@ class Model:
         return float(np.max(e * dt / vp)) if len(e) else 0.0
 
     # ------------------------------------------------------------------- Jacobian
-    def jacobian(self, x: np.ndarray, an: Inventory, dt: float, r0: np.ndarray) -> BandMatrix:
+    def jacobian(self, x: np.ndarray, sat: np.ndarray, an: Inventory, dt: float, r0: np.ndarray) -> BandMatrix:
         """Jacobian numerik dengan pewarnaan graf.
 
         Perturbasi maju per unknown, nilai sama dengan notebook (dp = 1e-4 max(|p|, 1) psi, dS = 1e-6);
+        unknown Rso sel undersaturated (skala ratusan scf/STB) diganggu secara relatif seperti tekanan;
         pewarnaan hanya mempercepat, tiap kolom tetap memakai perturbasi dan baris miliknya sendiri.
 
         Dua unknown tidak boleh diwarnai sama bila bloknya sama atau bertetangga, karena keduanya
@@ -300,11 +357,13 @@ class Model:
                 # beda maju (Workflow 4a): dp = fd_dp * max(|p|, p_min), dS = fd_ds
                 if col % 3 == 0:
                     eps = max(cfg.perturb_dp_rel * abs(x[col]), cfg.perturb_dp_min_psia)
+                elif col % 3 == 2 and not sat[col // 3]:
+                    eps = cfg.perturb_dp_rel * max(abs(x[col]), 1.0)
                 else:
                     eps = cfg.perturb_ds
                 xp[col] += eps
                 eps_list.append(eps)
-            rp = self.residual(xp, an, dt)
+            rp = self.residual(xp, sat, an, dt)
             for col, eps in zip(cols, eps_list):
                 rows = self._rows_of_block[col // 3]
                 jm.set_column(rows, col, (rp[rows] - r0[rows]) / eps)

@@ -3,11 +3,11 @@ import {
   Line,
   LineChart,
   ReferenceLine,
-  ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import ZoomChart from "./ZoomChart";
 import { Sym } from "./FormKit";
 import { fmtNum, type PvtRow, type SgofRow, type SwofRow, type UnderRow } from "../pvtData";
 
@@ -111,6 +111,7 @@ function Mini({
   refX,
   refLabel,
   xDomain,
+  height = 210,
 }: {
   title: string;
   unit?: string;
@@ -123,6 +124,7 @@ function Mini({
   refX?: number;
   refLabel?: string;
   xDomain?: [number | string, number | string];
+  height?: number;
 }) {
   const pts = data.filter((d) => ok(d.x)).sort((a, b) => a.x - b.x);
   const dots = pts.length <= 24;
@@ -133,13 +135,13 @@ function Mini({
         {unit ? <span><Sym>{unit}</Sym></span> : null}
       </div>
       {series.length > 1 ? <LegendRow series={series} /> : null}
-      <ResponsiveContainer width="100%" height={200}>
-        <LineChart data={pts} margin={{ top: 10, right: 16, left: 0, bottom: 18 }}>
-          <CartesianGrid stroke={GRID} vertical={false} />
+      <ZoomChart data={pts} height={height}>{(view, zoomed) => (
+        <LineChart data={view} margin={{ top: 10, right: 16, left: 0, bottom: 18 }}>
+          <CartesianGrid stroke={GRID} strokeDasharray="3 4" vertical={false} />
           <XAxis
             dataKey="x"
             type="number"
-            domain={xDomain ?? ["dataMin", "dataMax"]}
+            domain={zoomed ? ["dataMin", "dataMax"] : (xDomain ?? ["dataMin", "dataMax"])}
             stroke={AXIS}
             tick={{ fontSize: 10, fill: AXIS }}
             tickLine={false}
@@ -178,17 +180,17 @@ function Mini({
               dataKey={s.key}
               name={s.name}
               stroke={s.color}
-              strokeWidth={2}
+              strokeWidth={2.4}
               strokeDasharray={s.dash}
               strokeLinecap="round"
-              dot={dots ? { r: 3, fill: s.color, stroke: "#ffffff", strokeWidth: 1.5 } : false}
+              dot={dots ? { r: 2.6, fill: s.color, stroke: "#ffffff", strokeWidth: 1.2 } : false}
               activeDot={{ r: 5, fill: s.color, stroke: "#ffffff", strokeWidth: 2 }}
               connectNulls
               isAnimationActive={false}
             />
           ))}
         </LineChart>
-      </ResponsiveContainer>
+)}</ZoomChart>
     </div>
   );
 }
@@ -206,6 +208,13 @@ export function PvtCharts({ rows, under, pb }: { rows: PvtRow[]; under: UnderRow
     rows.filter((r) => ok(r.p) && ok(f(r))).map((r) => [r.p, f(r)]);
   const und = (f: (r: UnderRow) => number): [number, number][] =>
     under.filter((r) => ok(f(r))).map((r) => [r.p, f(r)]);
+  // Titik di Pb: baris pertama tabel undersaturated adalah nilai jenuh di Pb (interpolasi tabel).
+  const pbPt = under.find((r) => r.p === pb) ?? under[0];
+  /** Seri saturated hanya sampai Pb (di atas Pb oil sudah undersaturated), ditutup tepat di titik Pb. */
+  const satBelow = (fs: (r: PvtRow) => number, fu: (r: UnderRow) => number): [number, number][] => [
+    ...rows.filter((r) => ok(r.p) && ok(fs(r)) && r.p < pb).map((r): [number, number] => [r.p, fs(r)]),
+    ...(pbPt && ok(fu(pbPt)) ? ([[pb, fu(pbPt)]] as [number, number][]) : []),
+  ];
   const one = (f: (r: PvtRow) => number, positiveOnly = false): Pt[] =>
     sat(f)
       .filter(([, y]) => !positiveOnly || y > 0)
@@ -213,20 +222,21 @@ export function PvtCharts({ rows, under, pb }: { rows: PvtRow[]; under: UnderRow
 
   const S: Series = { key: "y", name: "Saturated", color: WATER };
   const both = (fs: (r: PvtRow) => number, fu: (r: UnderRow) => number) => ({
-    data: merge(sat(fs), und(fu), "sat", "und"),
+    data: merge(satBelow(fs, fu), und(fu), "sat", "und"),
     series: [
-      { key: "sat", name: "Saturated", color: WATER },
-      { key: "und", name: "Undersaturated (hitung)", color: OIL, dash: "5 4" },
+      { key: "sat", name: "Saturated (p ≤ Pb)", color: WATER },
+      { key: "und", name: "Undersaturated (p ≥ Pb)", color: OIL, dash: "5 4" },
     ] as Series[],
   });
   const bo = both((r) => r.bo, (r) => r.bo);
   const rso = both((r) => r.rso, (r) => r.rso);
   const bw = both((r) => r.bw, (r) => r.bw);
+  const muo = both((r) => r.muo, (r) => r.muo);
 
   return (
     <div className="prop-charts">
       <Mini title="Bo" unit="rb/STB" xLabel="p (psia)" data={bo.data} series={bo.series} refX={pb} refLabel="Pb" />
-      <Mini title="μo" unit="cP" xLabel="p (psia)" data={one((r) => r.muo)} series={[S]} />
+      <Mini title="μo" unit="cP" xLabel="p (psia)" data={muo.data} series={muo.series} refX={pb} refLabel="Pb" />
       <Mini title="Rso" unit="scf/STB" xLabel="p (psia)" data={rso.data} series={rso.series} refX={pb} refLabel="Pb" />
       <Mini title="Bg" unit="rcf/scf, skala log" xLabel="p (psia)" data={one((r) => r.bgRcf, true)} series={[S]} log />
       <Mini title="μg" unit="cP" xLabel="p (psia)" data={one((r) => r.mug)} series={[S]} />
@@ -246,6 +256,7 @@ export function KrCharts({ swof, sgof }: { swof: SwofRow[]; sgof: SgofRow[] }) {
         yLabel="Kr"
         xDomain={[0, 1]}
         yDomain={[0, 1]}
+        height={250}
         data={swof.map((r) => ({ x: r.sw, krw: r.krw, krow: r.krow }))}
         series={[
           { key: "krw", name: "Krw (air)", color: WATER },
@@ -259,6 +270,7 @@ export function KrCharts({ swof, sgof }: { swof: SwofRow[]; sgof: SgofRow[] }) {
         yLabel="Kr"
         xDomain={[0, 1]}
         yDomain={[0, 1]}
+        height={250}
         data={sgof.map((r) => ({ x: r.sg, krg: r.krg, krog: r.krog }))}
         series={[
           { key: "krg", name: "Krg (gas)", color: GAS },

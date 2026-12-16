@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { GRAINS, PORE_CENTERS, PORE_H, PORE_W, SDF_B64, SDF_COLS, SDF_K, SDF_ROWS, SDF_STEP } from "./poreGeometry";
 import { Sym } from "./FormKit";
 
@@ -172,49 +172,58 @@ export default function PoreIllustration({ sw0, sg0 }: { sw0: number; sg0: numbe
     { c: OIL, sym: "S_o0", name: "Saturasi oil", desc: "Mengisi sisa pori, di antara air dan gas.", v: so0 },
     { c: GAS, sym: "S_g0", name: "Saturasi gas", desc: "Gelembung gas bebas di pusat pori, jauh dari dinding.", v: sg0 },
   ];
+  const segLabel = (v: number) => (v >= 0.07 ? pct(v) : "");
 
   return (
     <div className="pore">
-      <div className="pore-frame">
-        <canvas ref={ref} className="pore-canvas" role="img" aria-label="Isi ruang pori: air di dekat dinding butir, gas di pusat pori besar, oil di antaranya" />
-        <svg className="pore-svg" viewBox={`0 0 ${PORE_W} ${PORE_H}`} aria-hidden="true">
-          <defs>
-            <radialGradient id="poreGrain" cx="35%" cy="30%" r="80%">
-              <stop offset="0" stopColor="#f1ece1" />
-              <stop offset="1" stopColor="#cfc6b4" />
-            </radialGradient>
-          </defs>
-          {GRAINS.map((d, i) => (
-            <path key={i} d={d} fill="url(#poreGrain)" stroke="#a79d88" strokeWidth="1.5" strokeLinejoin="round" />
-          ))}
-        </svg>
+      <div className="pore-left">
+        <div className="pore-frame">
+          <canvas ref={ref} className="pore-canvas" role="img" aria-label="Isi ruang pori: air di dekat dinding butir, gas di pusat pori besar, oil di antaranya" />
+          <svg className="pore-svg" viewBox={`0 0 ${PORE_W} ${PORE_H}`} aria-hidden="true">
+            <defs>
+              <radialGradient id="poreGrain" cx="35%" cy="30%" r="80%">
+                <stop offset="0" stopColor="#f1ece1" />
+                <stop offset="1" stopColor="#cfc6b4" />
+              </radialGradient>
+            </defs>
+            {GRAINS.map((d, i) => (
+              <path key={i} d={d} fill="url(#poreGrain)" stroke="#a79d88" strokeWidth="1.5" strokeLinejoin="round" />
+            ))}
+          </svg>
+        </div>
+        <ul className="pore-legend" aria-label="Keterangan warna">
+          <li><i style={{ background: WATER }} />Air</li>
+          <li><i style={{ background: OIL }} />Oil</li>
+          <li><i style={{ background: GAS }} />Gas</li>
+          <li><i className="grain" />Butir batuan (matriks), bukan bagian dari saturasi</li>
+        </ul>
       </div>
 
       <div className="pore-side">
         {rows.map((r) => (
-          <div className="pore-row" key={r.sym}>
-            <span className="pore-dot" style={{ background: r.c }} aria-hidden="true" />
+          <div className="pore-row" key={r.sym} style={{ "--c": r.c } as React.CSSProperties}>
+            <span className="pore-dot" aria-hidden="true" />
             <div className="pore-txt">
-              <div>
+              <div className="pore-head">
                 <b className="pore-sym"><Sym>{r.sym}</Sym></b>
                 <span className="pore-name">{r.name}</span>
               </div>
               <span className="pore-desc">{r.desc}</span>
             </div>
-            <b className="pore-val">{nf2(r.v)}</b>
+            <div className="pore-num">
+              <b className="pore-val">{nf2(r.v)}</b>
+              <span className="pore-pct">{pct(Math.max(0, r.v))}</span>
+            </div>
           </div>
         ))}
         <div className="pore-bar" role="img" aria-label={`Komposisi pori: air ${pct(sw0)}, oil ${pct(Math.max(0, so0))}, gas ${pct(sg0)}`}>
-          <i style={{ flex: Math.max(0, sw0), background: WATER }} />
-          <i style={{ flex: Math.max(0, so0), background: OIL }} />
-          <i style={{ flex: Math.max(0, sg0), background: GAS }} />
+          <i style={{ flex: Math.max(0, sw0), background: WATER }}>{segLabel(sw0)}</i>
+          <i style={{ flex: Math.max(0, so0), background: OIL }}>{segLabel(so0)}</i>
+          <i style={{ flex: Math.max(0, sg0), background: GAS }}>{segLabel(sg0)}</i>
         </div>
-        <p className="pore-note">
-          <span className="pore-grain" aria-hidden="true" /> Abu-abu: butir batuan (matriks), bukan bagian dari saturasi.
-        </p>
         <div className="pore-eq">
           <b>
-            <Sym>S_o0</Sym> = 1 − <Sym>S_w0</Sym> − <Sym>S_g0</Sym> = {nf2(so0)}
+            <Sym>S_o0</Sym> = 1 − <Sym>S_w0</Sym> − <Sym>S_g0</Sym> = <em>{nf2(so0)}</em>
           </b>
           <span>
             Oil dihitung dari sisa pori, jadi unknown simulator hanya p, <Sym>S_w</Sym>, dan <Sym>S_g</Sym>. Luas tiap warna di gambar mengikuti saturasi yang Anda masukkan (irisan 2D, skematis).

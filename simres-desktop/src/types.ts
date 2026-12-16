@@ -1,4 +1,4 @@
-import { clonePvt, cloneSgof, cloneSwof, type PvtRow, type SgofRow, type SwofRow } from "./pvtData";
+import { REF, clonePvt, cloneSgof, cloneSwof, type PvtRow, type SgofRow, type SwofRow } from "./pvtData";
 
 export interface ExtraWell {
   i: number;
@@ -61,6 +61,8 @@ export interface SimParams {
   linearSolver: "direct" | "gmres" | "bicgstab";
   linearMaxIter: number;
   linearRestart: number;
+  /** Bubble point (psia). Satu-satunya sumber Pb: dipakai mesin, grafik, dan tabel undersaturated. p0 > Pb dan sg0 = 0 berarti mulai undersaturated; sg0 > 0 selalu mulai saturated. */
+  pb: number;
   /** Tabel yang dikirim ke mesin; default = data xlsm, bisa diganti dari UI. */
   pvt: PvtRow[];
   swof: SwofRow[];
@@ -85,6 +87,8 @@ export interface HistRow {
   eOPct: number;
   eWPct: number;
   eGPct: number;
+  /** Jumlah sel undersaturated (tanpa gas bebas) pada waktu ini. */
+  nUndersat?: number;
 }
 
 /** Satu iterasi Newton dalam satu time step. iter 0 = residual awal step (sebelum koreksi). */
@@ -207,6 +211,7 @@ export const defaultParams: SimParams = {
   linearSolver: "direct",
   linearMaxIter: 200,
   linearRestart: 30,
+  pb: REF.PB,
   pvt: clonePvt(),
   swof: cloneSwof(),
   sgof: cloneSgof(),

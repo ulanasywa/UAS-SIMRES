@@ -5,7 +5,6 @@ import SettingsToolbar, { type PageId } from "./components/SettingsToolbar";
 import Heatmap from "./components/Heatmap";
 import Reservoir3D from "./components/Reservoir3D";
 import JacobianCanvas from "./components/JacobianCanvas";
-import SaturationDiagnostic from "./components/SaturationDiagnostic";
 import SolverPanel from "./components/SolverPanel";
 import { Sym } from "./components/FormKit";
 import RunOverlay from "./components/RunOverlay";
@@ -22,12 +21,14 @@ import {
 const SHOW_WELL_BAR = false;
 
 type Tab = "3d" | "maps" | "production" | "numeric" | "solver" | "jacobian" | "log";
-type Prop3D = "p" | "dp" | "so" | "sw" | "sg" | "dso";
+type Prop3D = "p" | "so" | "sw" | "sg";
 
 const nf = (v: number, d = 0) =>
   Number.isFinite(v)
     ? v.toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d })
     : "-";
+/** Pesan error dari Rust (pyengine::CANCEL_MSG) saat run dibatalkan. */
+const CANCELLED_MSG = "dibatalkan";
 const sci = (v: number) => (Number.isFinite(v) ? v.toExponential(2) : "-");
 const wellTypeLabel = (t: string) =>
   t === "water_injector" ? "Injektor air" : t === "gas_injector" ? "Injektor gas" : "Produser oil";
@@ -44,13 +45,8 @@ function rangeOf(values: number[]): [number, number] {
   return [lo, hi];
 }
 
-type ScaleMode = "robust" | "run" | "now";
-const SCALE_LABEL: Record<ScaleMode, string> = { robust: "Tanpa sumur", run: "Seluruh run", now: "Waktu ini" };
-const SCALE_HINT: Record<ScaleMode, string> = {
-  robust: "Skala dari seluruh run, tanpa blok sumur. Blok sumur dibiarkan jenuh di ujung skala supaya gradien di sekitarnya terlihat.",
-  run: "Skala dari seluruh run, termasuk blok sumur. Animasi stabil, tapi satu blok sumur bisa meratakan sisanya.",
-  now: "Skala dari snapshot yang sedang tampil, tanpa blok sumur. Detail terbaik, tapi skala berubah saat animasi.",
-};
+const SCALE_HINT =
+  "Skala warna mengikuti snapshot yang sedang tampil, tanpa blok sumur, supaya selisih antarblok terlihat. Skala ikut berubah saat animasi berjalan.";
 
 function expandRange([lo, hi]: [number, number], minSpan: number): [number, number] {
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [0, 1];
@@ -210,9 +206,7 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [prop3d, setProp3d] = useState<Prop3D>("p");
-  const [scaleMode, setScaleMode] = useState<ScaleMode>("robust");
-  const [jacMode, setJacMode] = useState<"heat" | "spy">("heat");
-  const [thickness, setThickness] = useState(1.8);
+  const [thickness, setThickness] = useState(0.8);
   const [autoRotate, setAutoRotate] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const booted = useRef(false);
@@ -229,11 +223,14 @@ export default function App() {
       setLastParams(p);
       setResult(res);
     } catch (e) {
-      setError(typeof e === "string" ? e : JSON.stringify(e));
+      // dibatalkan user: hasil lama dibiarkan, tidak ditampilkan sebagai error
+      if (e !== CANCELLED_MSG) setError(typeof e === "string" ? e : JSON.stringify(e));
     } finally {
       setRunning(false);
     }
   }
+
+  const cancelRun = () => { void invoke("cancel_simulation"); };
 
   useEffect(() => {
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -302,54 +299,31 @@ export default function App() {
   const sgv = result ? result.sg.slice(base, base + n) : [];
   const sov = swv.map((v, i) => 1 - v - sgv[i]);
   const pRange = rangeOf(pv);
-  // Skala saturasi: default seluruh run TANPA blok sumur. Blok sumur (sink satu sel)
-  // jauh melampaui blok lain, jadi kalau ikut dihitung semua sel lain jatuh ke satu warna.
+  // Skala saturasi: dari snapshot yang tampil, TANPA blok sumur. Blok sumur (sink satu sel) jauh melampaui
+  // blok lain, dan selisih antarblok pada satu waktu jauh lebih kecil daripada perubahan sepanjang run,
+  // jadi skala seluruh run membuat semua sel jatuh ke satu warna. minSpan menjaga selisih kecil tidak dibesar-besarkan.
   const wellSet = new Set<number>([well, ...(well2Index !== null ? [well2Index] : [])]);
-  const scaleOf = (all: number[], cur: number[], minSpan: number, minSpanRun: number): [number, number] => {
-    if (scaleMode === "run") return expandRange(rangeOf(all), minSpanRun);
-    const src = scaleMode === "now" ? cur : all;
+  const scaleOf = (cur: number[], minSpan: number): [number, number] => {
     const m = Math.max(1, n);
-    const keep = src.filter((_, idx) => !wellSet.has(idx % m));
-    return expandRange(rangeOf(keep.length ? keep : src), minSpan);
+    const keep = cur.filter((_, idx) => !wellSet.has(idx % m));
+    return expandRange(rangeOf(keep.length ? keep : cur), minSpan);
   };
-  const allSo = result ? result.sw.map((v, i) => 1 - v - result.sg[i]) : [];
-  const allSw = result ? result.sw : [];
-  const allSg = result ? result.sg : [];
-  const soScale = scaleOf(allSo, sov, 0.002, 0.04);
-  const swScale = scaleOf(allSw, swv, 0.0002, 0.02);
-  const sgScale = scaleOf(allSg, sgv, 0.002, 0.02);
-  // ΔSo terhadap kondisi awal tiap blok (bukan angka tetap), supaya benar untuk Sw0 dan Sg0 berapa pun.
-  const so0v = result ? result.sw.slice(0, n).map((v, i) => 1 - v - result.sg[i]) : [];
-  const dsov = sov.map((v, i) => v - (so0v[i] ?? 0));
-  const allDso = allSo.map((v, idx) => v - (so0v[idx % Math.max(1, n)] ?? 0));
-  const dsoR = scaleOf(allDso, dsov, 0.002, 0.02);
-  const dsoScale: [number, number] = [Math.min(dsoR[0], 0), 0];
-  if (dsoScale[0] > -0.002) dsoScale[0] = -0.002;
+  const soScale = scaleOf(sov, 0.002);
+  const swScale = scaleOf(swv, 0.0002);
+  const sgScale = scaleOf(sgv, 0.002);
+  // tekanan 3D: skala tanpa blok sumur (cone sumur menyeret semua blok lain ke satu warna), selisih minimal 1 psi
+  const pScale = scaleOf(pv, 1);
   const p0 = lastParams.p0Psia;
-  const dpv = pv.map((v) => v - p0);
-  const dpAll = result ? result.p.map((v) => v - p0) : [];
-  const dpScale = expandRange(rangeOf(dpAll), 1.0);
-  const wellOut = scaleMode !== "run" && [swv, sgv, sov].some((arr, k) => {
+  const wellOut = [swv, sgv, sov].some((arr, k) => {
     const sc = [swScale, sgScale, soScale][k];
     const v = arr[well];
     return v !== undefined && (v < sc[0] - 1e-12 || v > sc[1] + 1e-12);
   });
-  const scaleSwitch = (
-    <div className="scale-switch" title={SCALE_HINT[scaleMode]}>
-      <span>Skala warna</span>
-      {(Object.keys(SCALE_LABEL) as ScaleMode[]).map((k) => (
-        <button key={k} type="button" className={scaleMode === k ? "active" : ""} onClick={() => setScaleMode(k)}>{SCALE_LABEL[k]}</button>
-      ))}
-    </div>
-  );
-
   const p3 = {
-    p: { values: pv, scale: pRange, data: pRange, label: "Tekanan", unit: "psia", digits: 1, palette: "p" },
-    dp: { values: dpv, scale: dpScale, data: rangeOf(dpv), label: "Δp", unit: "psi", digits: 1, palette: "dp" },
+    p: { values: pv, scale: pScale, data: pRange, label: "Tekanan", unit: "psia", digits: 1, palette: "p" },
     so: { values: sov, scale: soScale, data: rangeOf(sov), label: "Saturasi oil", unit: "-", digits: 4, palette: "so" },
     sw: { values: swv, scale: swScale, data: rangeOf(swv), label: "Saturasi air", unit: "-", digits: 5, palette: "sw" },
     sg: { values: sgv, scale: sgScale, data: rangeOf(sgv), label: "Saturasi gas", unit: "-", digits: 4, palette: "sg" },
-    dso: { values: dsov, scale: dsoScale, data: rangeOf(dsov), label: "ΔSo", unit: "-", digits: 3, palette: "dso" },
   }[prop3d];
 
   const moveWell = (idx: number) => {
@@ -395,6 +369,14 @@ export default function App() {
   const avgValue = p3.values.length
     ? p3.values.reduce((a, b) => a + b, 0) / p3.values.length
     : 0;
+  // sel (i, j) tempat nilai terendah/tertinggi pada snapshot yang tampil
+  const cellAt = (idx: number) => (result ? `sel (${(idx % result.nx) + 1}, ${Math.floor(idx / result.nx) + 1})` : "");
+  let idxMin = 0;
+  let idxMax = 0;
+  p3.values.forEach((v, k) => {
+    if (v < p3.values[idxMin]) idxMin = k;
+    if (v > p3.values[idxMax]) idxMax = k;
+  });
   const rfOil = result ? (100 * result.summary.finalNpOStb) / result.summary.oipStb : 0;
   const domainX = result ? result.nx * lastParams.dxFt : 0;
   const domainY = result ? result.ny * lastParams.dyFt : 0;
@@ -406,8 +388,6 @@ export default function App() {
   const wellYft = result ? (wellJ - 0.5) * lastParams.dyFt : 0;
   const soWell = sov[well] ?? 0;
   const soEdge = sov[0] ?? 0;
-  const dsoWell = dsov[well] ?? 0;
-  const dsoEdge = dsov[0] ?? 0;
 
   return (
     <div className="app">
@@ -420,11 +400,12 @@ export default function App() {
         live={playing}
         page={page}
         onPage={setPage}
+        runParams={lastParams}
       />
 
       {page === "result" ? (
       <main className="main" ref={mainRef}>
-        {running ? <RunOverlay params={runParams} /> : null}
+        {running ? <RunOverlay params={runParams} onCancel={cancelRun} /> : null}
         <header className="topbar">
           <div>
             <h1>{result ? `Base case ${result.nx} × ${result.ny}` : "Simulator Reservoir"}</h1>
@@ -571,12 +552,12 @@ export default function App() {
         {result ? (
           <>
             <section className="stats-row">
-              <Stat label="Tekanan blok sumur" value={result.summary.finalPWell} format={(v) => nf(v, 1)} unit="psia"
-                note={`turun ${nf(params.p0Psia - result.summary.finalPWell, 1)} psi`} accent="#22d3ee" delay={0} />
+              <Stat label="Tekanan sumur" value={result.summary.finalPWell} format={(v) => nf(v, 1)} unit="psia"
+                note={`turun ${nf(params.p0Psia - result.summary.finalPWell, 1)} psi dari p₀`} accent="#22d3ee" delay={0} />
               <Stat label="Tekanan rata-rata" value={result.summary.finalPAvg} format={(v) => nf(v, 1)} unit="psia"
-                note="akhir simulasi" delay={60} />
+                note="seluruh blok, di akhir" delay={60} />
               <Stat
-                label={lastParams.wellType === "water_injector" ? "Injeksi air" : lastParams.wellType === "gas_injector" ? "Injeksi gas" : "Produksi oil"}
+                label={lastParams.wellType === "water_injector" ? "Injeksi air" : lastParams.wellType === "gas_injector" ? "Injeksi gas" : "Oil terproduksi"}
                 value={
                   lastParams.wellType === "water_injector" ? -(result.history[result.history.length - 1].npWStb)
                     : lastParams.wellType === "gas_injector" ? -(result.history[result.history.length - 1].npGScf) / 1e6
@@ -584,21 +565,18 @@ export default function App() {
                 }
                 format={(v) => nf(v, lastParams.wellType === "gas_injector" ? 2 : 0)}
                 unit={lastParams.wellType === "gas_injector" ? "MMscf" : "STB"}
-                note={lastParams.wellType === "oil_producer" ? "laju tetap" : "kumulatif injeksi"}
+                note={lastParams.wellType === "oil_producer" ? `laju tetap ${nf(lastParams.wellRate)} STB/hari` : "total yang diinjeksikan"}
                 accent={lastParams.wellType === "water_injector" ? "#38bdf8" : lastParams.wellType === "gas_injector" ? "#34d399" : "#34d399"}
                 delay={120} />
               <Stat
-                label={lastParams.wellType === "oil_producer" ? "Produksi gas" : "Produksi oil"}
+                label={lastParams.wellType === "oil_producer" ? "Gas terproduksi" : "Oil terproduksi"}
                 value={lastParams.wellType === "oil_producer" ? result.history[result.history.length - 1].npGScf / 1e6 : result.history[result.history.length - 1].npOStb}
                 format={(v) => nf(v, lastParams.wellType === "oil_producer" ? 2 : 0)}
                 unit={lastParams.wellType === "oil_producer" ? "MMscf" : "STB"}
-                note={lastParams.wellType === "oil_producer" ? "terlarut dalam oil" : "tidak ada produksi oil"}
+                note={lastParams.wellType === "oil_producer" ? "gas terlarut dari oil" : "sumur tidak memproduksi"}
                 accent="#a78bfa" delay={180} />
-              <Stat label="Newton rata-rata" value={result.summary.meanNewtonIter} format={(v) => nf(v, 1)} unit="iterasi"
-                note={`${result.summary.rejectedSteps} step ditolak`} delay={240} />
-              <Stat label="Galat neraca massa"
-                value={Math.max(result.summary.maxEOPct, result.summary.maxEWPct, result.summary.maxEGPct)}
-                format={sci} unit="%" note={`eta_r maks ${sci(result.summary.maxEtaR)}`} accent="#f59e0b" delay={300} />
+              <Stat label="Iterasi Newton" value={result.summary.meanNewtonIter} format={(v) => nf(v, 1)} unit="per langkah"
+                note={`${nf(result.summary.rejectedSteps)} langkah waktu ditolak`} delay={240} />
             </section>
 
             <nav className="tabs">
@@ -619,20 +597,19 @@ export default function App() {
                 <div className="card three-card">
                   <div className="three-top">
                     <div className="prop-switch">
-                      {(["p", "dp", "so", "sw", "sg", "dso"] as Prop3D[]).map((k) => (
+                      {(["p", "so", "sw", "sg"] as Prop3D[]).map((k) => (
                         <button key={k} className={prop3d === k ? "active" : ""} onClick={() => setProp3d(k)} type="button">
-                          <Sym>{k === "p" ? "p" : k === "dp" ? "Δp" : k === "so" ? "So" : k === "sw" ? "Sw" : k === "sg" ? "Sg" : "ΔSo"}</Sym>
+                          <Sym>{k === "p" ? "p" : k === "so" ? "So" : k === "sw" ? "Sw" : "Sg"}</Sym>
                         </button>
                       ))}
                     </div>
                     <div className="three-tools">
-                      {scaleSwitch}
                       <label className="toggle"><input type="checkbox" checked={autoRotate}
                         onChange={(e) => setAutoRotate(e.target.checked)} /><span /> Orbit otomatis</label>
                       <label className="toggle"><input type="checkbox" checked={showGrid}
                         onChange={(e) => setShowGrid(e.target.checked)} /><span /> Grid sel</label>
                       <label className="zscale">Tebal visual
-                        <input type="range" min={0.5} max={2} step={0.1} value={thickness}
+                        <input type="range" min={0.2} max={2} step={0.1} value={thickness}
                           onChange={(e) => setThickness(Number(e.target.value))} />
                       </label>
                     </div>
@@ -650,26 +627,18 @@ export default function App() {
                     <div className="colorbar-bar" style={{ background: gradientCss(p3.palette) }} />
                     <span>{nf(p3.scale[1], p3.digits)}</span>
                     <span className="legend-tag">
-                      {p3.label} · {prop3d === "p" ? "skala per snapshot" : prop3d === "dso" ? "So(t) - 0.70, skala run" : prop3d === "dp" ? "p(t) - p0, skala run" : "skala run"} · {nf(domainX)} × {nf(domainY)} × {nf(lastParams.hFt)} ft
+                      {p3.label} · skala per snapshot, tanpa blok sumur · {nf(domainX)} × {nf(domainY)} × {nf(lastParams.hFt)} ft
                     </span>
                   </div>
                   {prop3d === "p" ? (
                     <div className="note-inline">
-                      Skala tekanan per snapshot menonjolkan cone di sumur. Penurunan total reservoir sekitar
-                      {" "}{nf(p0 - result.summary.finalPAvg, 1)} psi tidak terlihat di skala ini;
-                      {" "}pilih Δp untuk melihat seluruh blok berubah.
+                      Skala warna dihitung tanpa blok sumur supaya selisih antarblok terlihat; blok sumur berada di ujung gelap (tekanan terendah).
+                      {" "}Penurunan total reservoir sekitar {nf(p0 - result.summary.finalPAvg, 1)} psi tidak terbaca dari warna.
                     </div>
                   ) : null}
-                  {prop3d === "dp" ? (
+                  {prop3d === "so" ? (
                     <div className="note-inline">
-                      Δp = p(t) - {nf(p0, 0)} psia. Seluruh blok turun sekitar {nf(p0 - avgValue, 1)} psi;
-                      blok sumur turun sekitar {nf(p0 - pv[well], 1)} psi. Ini yang membuat semua sel berubah warna,
-                      bukan hanya sel sumur.
-                    </div>
-                  ) : null}
-                  {prop3d === "so" || prop3d === "dso" ? (
-                    <div className="note-inline">
-                      RF oil baru {nf(rfOil, 2)}% OIP. {prop3d === "dso" ? `ΔSo blok sumur ${nf(dsoWell, 3)}, tepi ${nf(dsoEdge, 3)}.` : `So blok sumur ${nf(soWell, 3)}, tepi ${nf(soEdge, 3)}; ΔSo ${nf(dsoWell, 3)} vs ${nf(dsoEdge, 3)}.`}
+                      RF oil baru {nf(rfOil, 2)}% OIP. So blok sumur {nf(soWell, 3)}, tepi {nf(soEdge, 3)}.
                       {" "}Perubahan kecil karena produksi total hanya {nf(result.summary.finalNpOStb)} STB.
                     </div>
                   ) : null}
@@ -688,14 +657,14 @@ export default function App() {
                 </div>
 
                 <div className="three-stats">
-                  <Stat label="Nilai di sumur" value={wellValue} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note="blok tengah" accent="#f43f5e" duration={320} />
-                  <Stat label="Rata-rata bidang" value={avgValue} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note={p3.label} duration={320} />
-                  <Stat label="Minimum aktual" value={p3.data[0]} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note={`snapshot t = ${nf(result.times[si], 1)} hari`} duration={320} />
-                  <Stat label="Maksimum aktual" value={p3.data[1]} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note="nilai data, bukan batas warna" accent="#fbbf24" duration={320} />
+                  <Stat label="Blok sumur" value={wellValue} format={(v) => nf(v, p3.digits)} unit={p3.unit}
+                    note={`sel (${wellI}, ${wellJ})`} accent="#f43f5e" duration={320} />
+                  <Stat label="Rata-rata semua blok" value={avgValue} format={(v) => nf(v, p3.digits)} unit={p3.unit}
+                    note={`dari ${nf(n)} blok`} duration={320} />
+                  <Stat label="Terendah antarblok" value={p3.data[0]} format={(v) => nf(v, p3.digits)} unit={p3.unit}
+                    note={cellAt(idxMin)} duration={320} />
+                  <Stat label="Tertinggi antarblok" value={p3.data[1]} format={(v) => nf(v, p3.digits)} unit={p3.unit}
+                    note={cellAt(idxMax)} accent="#fbbf24" duration={320} />
                 </div>
               </div>
             ) : null}
@@ -713,8 +682,7 @@ export default function App() {
                   <span><Sym>Sg</Sym> rata-rata {nf(sgv.reduce((a, b) => a + b, 0) / Math.max(1, n), 4)}</span>
                 </div>
                 <div className="scale-row">
-                  {scaleSwitch}
-                  <span className="muted">{SCALE_HINT[scaleMode]}{wellOut ? " Blok sumur berada di luar skala (warnanya jenuh)." : ""}</span>
+                  <span className="muted">{SCALE_HINT}{wellOut ? " Blok sumur berada di luar skala (warnanya jenuh)." : ""}</span>
                 </div>
                 <div className="note-inline">Klik sel pada peta untuk memindahkan sumur, lalu klik Jalankan simulasi.</div>
 
@@ -756,7 +724,7 @@ export default function App() {
               <div className="tab-panel two-col" key="production">
                 <div className="card chart-card">
                   <div className="card-head"><h3>Tekanan vs waktu</h3><span className="muted">blok sumur dan rata-rata</span></div>
-                  <PressureChart history={result.history} />
+                  <PressureChart history={result.history} pb={lastParams.pb} />
                 </div>
                 <div className="card chart-card">
                   <div className="card-head"><h3>Produksi kumulatif</h3><span className="muted">oil dan gas</span></div>
@@ -806,47 +774,34 @@ export default function App() {
                 {result.jacobian ? (
                   <>
                     <div className="stats-row jac-stats">
-                      <Stat label="Dimensi" value={result.jacobian.n} format={(v) => nf(v)} unit="unknown"
-                        note="3N, cell-major" delay={0} />
-                      <Stat label="Nonzero" value={result.jacobian.nnz} format={(v) => nf(v)}
-                        note={`dari ${nf(result.jacobian.n * result.jacobian.n)}`} delay={40} />
-                      <Stat label="Bandwidth" value={result.jacobian.bandwidth} format={(v) => nf(v)}
-                        note="3Nx + 2" delay={80} />
-                      <Stat label="max |J|" value={result.jacobian.maxAbs} format={sci}
-                        note="nilai absolut terbesar" delay={120} />
-                      <Stat label="eta transpose" value={result.jacobian.etaT} format={(v) => nf(v, 3)}
-                        note="diagnostik, bukan nol" delay={160} />
-                      <Stat label="eta refleksi" value={result.jacobian.etaP} format={sci}
-                        note="B2 sumur tengah" delay={200} />
+                      <Stat label="Ukuran matriks" value={result.jacobian.n} format={(v) => `${nf(v)} × ${nf(v)}`}
+                        note="3 variabel × jumlah blok" delay={0} />
+                      <Stat label="Elemen terisi" value={result.jacobian.nnz} format={(v) => nf(v)}
+                        note={`dari ${nf(result.jacobian.n * result.jacobian.n)} elemen (${nf((100 * result.jacobian.nnz) / (result.jacobian.n * result.jacobian.n), 1)}%)`} delay={40} />
                     </div>
 
                     <div className="card">
                       <div className="card-head">
                         <h3>Matriks Jacobian {result.jacobian.n} × {result.jacobian.n}</h3>
-                        <div className="prop-switch">
-                          <button className={jacMode === "heat" ? "active" : ""} onClick={() => setJacMode("heat")} type="button">Heatmap</button>
-                          <button className={jacMode === "spy" ? "active" : ""} onClick={() => setJacMode("spy")} type="button">Spy</button>
-                        </div>
                       </div>
                       <div className="jac-wrap">
-                        <JacobianCanvas values={result.jacobian.values} n={result.jacobian.n} mode={jacMode} />
+                        <JacobianCanvas values={result.jacobian.values} n={result.jacobian.n} nx={result.nx} />
                       </div>
                       <div className="note-inline">
-                        Baris/kolom = [p, <Sym>Sw</Sym>, <Sym>Sg</Sym>] per blok. Heatmap memakai log10|J|, spy menunjukkan pola nonzero.
-                        Garis merah adalah diagonal; garis abu-abu setiap 3 unknown (satu blok).
+                        Kolom = variabel [p, <Sym>Sw</Sym>, <Sym>Sg</Sym>] per blok; baris = persamaan [R<sub>o</sub>, R<sub>w</sub>, R<sub>g</sub>] per blok.
+                        Warna menunjukkan log10|J|, putih berarti nol (tidak ada koneksi). Scroll untuk zoom, seret untuk geser, klik dua kali untuk reset.
                       </div>
                     </div>
                   </>
                 ) : (
                   <div className="card">
                     <div className="note-inline">
-                      Jacobian penuh hanya ditampilkan untuk grid dengan 300 unknown atau kurang. Grid 25 × 25
-                      memiliki 1.875 unknown, jadi matriks penuh tidak dimuat ke UI. Jalankan grid 5 × 5 untuk
+                      Jacobian penuh hanya ditampilkan untuk grid dengan 300 variabel atau kurang. Grid 25 × 25
+                      memiliki 1.875 variabel, jadi matriks penuh tidak dimuat ke UI. Jalankan grid 5 × 5 untuk
                       melihat matriks 75 × 75.
                     </div>
                   </div>
                 )}
-                <SaturationDiagnostic result={result} lastParams={lastParams} />
               </div>
             ) : null}
 

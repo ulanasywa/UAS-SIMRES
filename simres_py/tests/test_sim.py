@@ -312,3 +312,100 @@ def test_uniform_state_without_wells_is_equilibrium():
     n = out.nx * out.ny
     assert np.abs(np.array(out.p) - out.p[0]).max() < 1e-9
     assert np.abs(np.array(out.sw) - out.sw[0]).max() < 1e-12 and len(out.p) == len(out.times) * n
+
+
+# ------------------------------------------------- saturated, undersaturated, dan perpindahan fasa
+def _n_under(out):
+    return [h.n_undersat for h in out.history]
+
+
+def test_phase_properties_are_continuous_at_bubble_point():
+    """Sg = 0 (saturated) dan Rso = Rso(p) (undersaturated) harus memberi properti yang sama persis."""
+    from simres_py.model import Model
+    m = Model(SimParams(nx=1, ny=1), Tables.default())
+    p = 2500.0
+    x_sat = np.array([p, 0.25, 0.0])
+    x_und = np.array([p, 0.25, float(m.tables.rs_sat(p))])
+    fs = m.fluid(x_sat, np.array([True]))[3]
+    fu = m.fluid(x_und, np.array([False]))[3]
+    for a, b in zip(fs, fu):
+        assert abs(float(np.ravel(a)[0]) - float(np.ravel(b)[0])) < 1e-9 * max(1.0, abs(float(a)))
+    assert all(abs(float(np.ravel(a)[0]) - float(np.ravel(b)[0])) < 1e-9 for a, b in zip(m.inventory(x_sat, np.array([True])), m.inventory(x_und, np.array([False]))))
+
+
+def test_undersaturated_only_stays_single_phase():
+    out = simulate(SimParams(p0_psia=3000.0, pb_psia=2000.0, sg0=0.0, t_end_day=60.0))
+    assert out.converged and out.summary.rejected_steps == 0
+    assert set(_n_under(out)) == {25}
+    assert max(out.sg) == 0.0  # tidak ada gas bebas
+    assert out.summary.max_e_o_pct < 1e-3 and out.summary.max_e_g_pct < 1e-3
+    assert out.history[-1].p_well < 3000.0
+
+
+def test_undersaturated_to_saturated_when_pressure_drops_below_pb():
+    out = simulate(SimParams(p0_psia=3000.0, pb_psia=2900.0, sg0=0.0, well_rate=200.0, t_end_day=180.0))
+    assert out.converged
+    nu = _n_under(out)
+    assert nu[0] == 25 and nu[-1] == 0
+    k = next(i for i, v in enumerate(nu) if v < 25)
+    assert abs(out.history[k].p_avg - 2900.0) < 60.0  # sel berpindah fasa di sekitar Pb
+    assert max(out.sg) > 0.0  # gas bebas muncul setelah Pb
+    assert out.summary.max_e_o_pct < 1e-3 and out.summary.max_e_g_pct < 1e-3
+
+
+def test_saturated_to_undersaturated_when_gas_redissolves():
+    out = simulate(SimParams(
+        relperm_mode="corey", p0_psia=3000.0, pb_psia=4014.5, sg0=0.03,
+        well_type="water_injector", well_rate=300.0, t_end_day=180.0,
+    ))
+    assert out.converged
+    nu = _n_under(out)
+    assert nu[0] == 0 and nu[-1] == 25
+    n = out.nx * out.ny
+    assert np.array(out.sg[-n:]).max() == 0.0  # gas larut kembali
+    assert out.summary.max_e_o_pct < 1e-3 and out.summary.max_e_g_pct < 1e-3
+
+
+def test_initial_free_gas_starts_saturated_even_above_pb():
+    """Sg0 > 0 dihormati: gas bebas ada, jadi sel saturated walaupun p0 > Pb."""
+    out = simulate(SimParams(p0_psia=3000.0, pb_psia=2000.0, sw0=0.25, sg0=0.1, t_end_day=30.0))
+    assert out.converged
+    assert out.sg[0] == pytest.approx(0.1) and out.history[0].n_undersat == 0
+
+
+def test_immobile_oil_stops_with_clear_message():
+    """So = 0,25 (Sg0 = 0,5): Kr oil ~0,001, laju 100 STB/d tidak bisa dipenuhi, pesan harus menjelaskan."""
+    out = simulate(SimParams(p0_psia=3000.0, sw0=0.25, sg0=0.5, t_end_day=180.0))
+    assert not out.converged
+    assert "tidak bisa dipenuhi" in out.message and "Sg0" in out.message
+
+
+def test_initial_no_free_gas_above_pb_starts_undersaturated():
+    out = simulate(SimParams(p0_psia=3000.0, pb_psia=2000.0, sg0=0.0, t_end_day=1.0))
+    assert out.sg[0] == 0.0 and out.history[0].n_undersat == 25
+
+
+def test_pb_validation_and_rso_monotonic():
+    for kw in (dict(pb_psia=0.0), dict(co_psi_inv=-1e-5)):
+        with pytest.raises(SimError):
+            simulate(SimParams(**kw))
+    rows = pvt_rows()
+    rows[4]["rso"] = rows[3]["rso"]  # Rso tidak naik tegas
+    with pytest.raises(SimError):
+        simulate(SimParams(pvt=rows))
+
+
+def test_ui_pb_name_maps_to_pb_psia():
+    assert SimParams.from_dict({"pb": 3500}).pb_psia == 3500
+
+
+def test_water_filled_cell_stops_cleanly_instead_of_grinding():
+    """Tabel Kr XLSM: Krw = 0 sampai Sw = 0,9999, air tertahan di sel injektor sampai So = 0."""
+    out = simulate(SimParams(well_type="water_injector", well_rate=300.0, sg0=0.03, pb_psia=9000.0, t_end_day=180.0))
+    assert not out.converged
+    assert "penuh air" in out.message and "Kr Corey" in out.message
+    assert out.summary.rejected_steps < 50  # berhenti segera, bukan ribuan langkah ditolak
+    assert 100.0 < out.times[-1] < 180.0
+    # Corey dengan kasus yang sama berjalan normal
+    ok = simulate(SimParams(relperm_mode="corey", well_type="water_injector", well_rate=300.0, sg0=0.03, pb_psia=9000.0, t_end_day=180.0))
+    assert ok.converged and ok.summary.rejected_steps == 0

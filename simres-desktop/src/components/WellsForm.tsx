@@ -95,6 +95,17 @@ export default function WellsForm({
         onAdd={addAt}
       />
 
+      {wells.some((w) => w.type === "water_injector") && params.relpermMode === "base" ? (
+        <p className="gf-warn gf-note">
+          <b>Injektor air dengan Kr XLSM:</b> tabel XLSM punya K<sub>rw</sub> = 0 sampai S<sub>w</sub> = 0,9999, jadi air yang
+          diinjeksikan tertahan di sel injektor sampai penuh (S<sub>o</sub> = 0), lalu simulasi berhenti. Gunakan Kr Corey agar
+          air bisa menyebar.{" "}
+          <button type="button" className="gf-link" onClick={() => setParams((p) => ({ ...p, relpermMode: "corey" }))}>
+            Pakai Kr Corey
+          </button>
+        </p>
+      ) : null}
+
       <div className="wl-bar">
         <button type="button" className={`wl-add${adding ? " on" : ""}`} disabled={full} onClick={() => setAdding((a) => !a)}>
           {adding ? "Klik sel di 3D…" : "+ Tambah sumur"}

@@ -160,7 +160,7 @@ export default function GridConnections({ result, params }: { result: SimResult;
             {field !== "all" ? (
               <>
                 <span>{nf(lo, field === "p" ? 1 : 4)}</span>
-                <i style={{ background: `linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((q) => cssAt(q, palette)).join(",")})` }} />
+                <i style={{ background: `linear-gradient(90deg, ${Array.from({ length: 17 }, (_, k) => k / 16).map((q) => cssAt(q, palette)).join(",")})` }} />
                 <span>{nf(hi, field === "p" ? 1 : 4)}</span>
               </>
             ) : (

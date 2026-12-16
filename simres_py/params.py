@@ -22,7 +22,7 @@ def _to_camel(name: str) -> str:
 
 
 # Nama lain yang dipakai UI TypeScript untuk field yang sama (types.ts: wellBhp, well2Bhp).
-_ALIASES = {"well_bhp": "well_bhp_psia", "well2_bhp": "well2_bhp_psia"}
+_ALIASES = {"well_bhp": "well_bhp_psia", "well2_bhp": "well2_bhp_psia", "pb": "pb_psia"}
 
 
 @dataclass
@@ -39,6 +39,12 @@ class SimParams:
     p0_psia: float = 3000.0
     sw0: float = 0.25
     sg0: float = 0.05
+    # bubble point (psia) dan kompresibilitas oil/air undersaturated (1/psi), default sheet REF xlsm.
+    # p0 > Pb dan sg0 = 0: semua sel mulai undersaturated (Rso = Rso(Pb)). sg0 > 0 selalu mulai saturated.
+    # Sel berpindah fasa sendiri saat p melewati Pb.
+    pb_psia: float = 4014.5
+    co_psi_inv: float = 1.47e-5
+    cw_psi_inv: float = 3.0e-6
     q_o_stbd: float = -100.0
     well_i: int = 3
     well_j: int = 3
@@ -138,6 +144,7 @@ class HistRow:
     e_o_pct: float
     e_w_pct: float
     e_g_pct: float
+    n_undersat: int = 0  # jumlah sel undersaturated (tanpa gas bebas) pada waktu ini
 
 
 @dataclass

@@ -7,11 +7,11 @@ import {
   Line,
   LineChart,
   ReferenceLine,
-  ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import ZoomChart from "./ZoomChart";
 import type { SimParams, SimResult, StepRow } from "../types";
 import GridConnections from "./GridConnections";
 
@@ -100,16 +100,16 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
                 <span className="muted">step #{cur?.step}, skala log</span>
               </div>
               {hasIters ? (
-                <ResponsiveContainer width="100%" height={250}>
-                  <LineChart data={iters} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+                <ZoomChart data={iters} height={250}>{(view, zoomed) => (
+                  <LineChart data={view} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
                     <CartesianGrid stroke={grid} strokeDasharray="3 3" />
-                    <XAxis dataKey="iter" type="number" domain={[0, "dataMax"]} allowDecimals={false} stroke={axis} tick={{ fontSize: 11 }} label={{ value: "iterasi", position: "insideBottom", offset: -2, fontSize: 11, fill: axis }} />
+                    <XAxis dataKey="iter" type="number" domain={zoomed ? ["dataMin", "dataMax"] : [0, "dataMax"]} allowDecimals={false} stroke={axis} tick={{ fontSize: 11 }} label={{ value: "iterasi", position: "insideBottom", offset: -2, fontSize: 11, fill: axis }} />
                     <YAxis scale="log" domain={["auto", "auto"]} stroke={axis} tick={{ fontSize: 11 }} width={62} tickFormatter={(v) => Number(v).toExponential(0)} allowDataOverflow />
                     <Tooltip contentStyle={tip} labelFormatter={(v) => `iterasi ${v}`} formatter={(v: number) => [sci(v), "η r"]} />
                     <ReferenceLine y={params.tolRes} stroke={BAD} strokeDasharray="5 4" label={{ value: "tol", position: "right", fill: BAD, fontSize: 11 }} />
                     <Line type="linear" dataKey="eta" stroke={INK} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
                   </LineChart>
-                </ResponsiveContainer>
+)}</ZoomChart>
               ) : (
                 NoIters
               )}
@@ -119,8 +119,8 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
                 <h3>Residual akhir tiap step</h3>
                 <span className="muted">merah = ditolak</span>
               </div>
-              <ResponsiveContainer width="100%" height={250}>
-                <LineChart data={steps.map((s) => ({ step: s.step, ok: s.accepted ? pos(s.etaR) : null, bad: s.accepted ? null : pos(s.etaR) }))} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+              <ZoomChart data={steps.map((s) => ({ step: s.step, ok: s.accepted ? pos(s.etaR) : null, bad: s.accepted ? null : pos(s.etaR) }))} height={250}>{(view, zoomed) => (
+                <LineChart data={view} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
                   <CartesianGrid stroke={grid} strokeDasharray="3 3" />
                   <XAxis dataKey="step" stroke={axis} tick={{ fontSize: 11 }} />
                   <YAxis scale="log" domain={["auto", "auto"]} stroke={axis} tick={{ fontSize: 11 }} width={62} tickFormatter={(v) => Number(v).toExponential(0)} allowDataOverflow />
@@ -129,7 +129,7 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
                   <Line type="monotone" dataKey="ok" stroke={INK} strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />
                   <Line dataKey="bad" stroke={BAD} strokeWidth={0} dot={{ r: 4, fill: BAD }} isAnimationActive={false} />
                 </LineChart>
-              </ResponsiveContainer>
+)}</ZoomChart>
             </div>
           </div>
         </div>
@@ -150,27 +150,27 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
                 <h3>Iterasi Newton per step</h3>
                 <span className="muted">batas {params.newtonMaxIter}</span>
               </div>
-              <ResponsiveContainer width="100%" height={240}>
-                <BarChart data={steps} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+              <ZoomChart data={steps} height={240}>{(view, zoomed) => (
+                <BarChart data={view} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
                   <CartesianGrid stroke={grid} strokeDasharray="3 3" />
                   <XAxis dataKey="step" stroke={axis} tick={{ fontSize: 11 }} />
                   <YAxis allowDecimals={false} stroke={axis} tick={{ fontSize: 11 }} width={34} />
                   <Tooltip contentStyle={tip} labelFormatter={(v) => `step ${v}`} formatter={(v: number) => [v, "iterasi"]} />
                   <Bar dataKey="newtonIter" isAnimationActive={false}>
-                    {steps.map((s) => (
+                    {view.map((s) => (
                       <Cell key={s.step} fill={s.accepted ? INK : BAD} />
                     ))}
                   </Bar>
                 </BarChart>
-              </ResponsiveContainer>
+)}</ZoomChart>
             </div>
             <div className="card chart-card">
               <div className="card-head">
                 <h3>Galat neraca massa</h3>
                 <span className="muted">% terhadap inventaris, skala log</span>
               </div>
-              <ResponsiveContainer width="100%" height={240}>
-                <LineChart data={result.history.slice(1).map((h) => ({ t: h.tDay, o: pos(h.eOPct), w: pos(h.eWPct), g: pos(h.eGPct) }))} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+              <ZoomChart data={result.history.slice(1).map((h) => ({ t: h.tDay, o: pos(h.eOPct), w: pos(h.eWPct), g: pos(h.eGPct) }))} height={240}>{(view, zoomed) => (
+                <LineChart data={view} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
                   <CartesianGrid stroke={grid} strokeDasharray="3 3" />
                   <XAxis dataKey="t" stroke={axis} tick={{ fontSize: 11 }} tickFormatter={(v) => nf(Number(v), 0)} />
                   <YAxis scale="log" domain={["auto", "auto"]} stroke={axis} tick={{ fontSize: 11 }} width={62} tickFormatter={(v) => Number(v).toExponential(0)} allowDataOverflow />
@@ -179,7 +179,7 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
                   <Line dataKey="w" stroke={BLUE} strokeWidth={2} dot={false} isAnimationActive={false} />
                   <Line dataKey="g" stroke={BAD} strokeWidth={2} dot={false} isAnimationActive={false} />
                 </LineChart>
-              </ResponsiveContainer>
+)}</ZoomChart>
               <div className="sv-legend"><span><i style={{ background: INK }} />oil</span><span><i style={{ background: BLUE }} />air</span><span><i style={{ background: BAD }} />gas</span></div>
             </div>
           </div>
@@ -234,8 +234,8 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
                 <h3>Δt tiap step</h3>
                 <span className="muted">hari, skala log, merah = ditolak</span>
               </div>
-              <ResponsiveContainer width="100%" height={240}>
-                <LineChart data={steps.map((s) => ({ step: s.step, ok: s.accepted ? pos(s.dtDay) : null, bad: s.accepted ? null : pos(s.dtDay) }))} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+              <ZoomChart data={steps.map((s) => ({ step: s.step, ok: s.accepted ? pos(s.dtDay) : null, bad: s.accepted ? null : pos(s.dtDay) }))} height={240}>{(view, zoomed) => (
+                <LineChart data={view} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
                   <CartesianGrid stroke={grid} strokeDasharray="3 3" />
                   <XAxis dataKey="step" stroke={axis} tick={{ fontSize: 11 }} />
                   <YAxis scale="log" domain={["auto", "auto"]} stroke={axis} tick={{ fontSize: 11 }} width={50} tickFormatter={(v) => nf(Number(v), Number(v) < 1 ? 3 : 1)} />
@@ -244,7 +244,7 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
                   <Line type="stepAfter" dataKey="ok" stroke={INK} strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />
                   <Line dataKey="bad" stroke={BAD} strokeWidth={0} dot={{ r: 4, fill: BAD }} isAnimationActive={false} />
                 </LineChart>
-              </ResponsiveContainer>
+)}</ZoomChart>
             </div>
             <div className="card">
               <div className="card-head"><h3>Aturan Δt</h3></div>
@@ -299,39 +299,39 @@ export default function SolverPanel({ result, params }: { result: SimResult; par
               <div className="three-col">
                 <div className="card chart-card">
                   <div className="card-head"><h3>maks |δp|</h3><span className="muted">psi per iterasi</span></div>
-                  <ResponsiveContainer width="100%" height={200}>
-                    <BarChart data={iters.slice(1)} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <ZoomChart data={iters.slice(1)} height={200}>{(view, zoomed) => (
+                    <BarChart data={view} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid stroke={grid} strokeDasharray="3 3" />
                       <XAxis dataKey="iter" stroke={axis} tick={{ fontSize: 11 }} />
                       <YAxis stroke={axis} tick={{ fontSize: 11 }} width={44} />
                       <Tooltip contentStyle={tip} labelFormatter={(v) => `iterasi ${v}`} formatter={(v: number) => [`${nf(v, 4)} psi`, "maks |δp|"]} />
                       <Bar dataKey="maxDp" fill={INK} isAnimationActive={false} />
                     </BarChart>
-                  </ResponsiveContainer>
+)}</ZoomChart>
                 </div>
                 <div className="card chart-card">
                   <div className="card-head"><h3>maks |δS|</h3><span className="muted">per iterasi</span></div>
-                  <ResponsiveContainer width="100%" height={200}>
-                    <BarChart data={iters.slice(1)} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <ZoomChart data={iters.slice(1)} height={200}>{(view, zoomed) => (
+                    <BarChart data={view} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid stroke={grid} strokeDasharray="3 3" />
                       <XAxis dataKey="iter" stroke={axis} tick={{ fontSize: 11 }} />
                       <YAxis stroke={axis} tick={{ fontSize: 11 }} width={44} />
                       <Tooltip contentStyle={tip} labelFormatter={(v) => `iterasi ${v}`} formatter={(v: number) => [sci(v), "maks |δS|"]} />
                       <Bar dataKey="maxDs" fill={BLUE} isAnimationActive={false} />
                     </BarChart>
-                  </ResponsiveContainer>
+)}</ZoomChart>
                 </div>
                 <div className="card chart-card">
                   <div className="card-head"><h3>Faktor koreksi</h3><span className="muted">selalu 1 (tanpa redaman)</span></div>
-                  <ResponsiveContainer width="100%" height={200}>
-                    <LineChart data={iters.slice(1)} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <ZoomChart data={iters.slice(1)} height={200}>{(view, zoomed) => (
+                    <LineChart data={view} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid stroke={grid} strokeDasharray="3 3" />
                       <XAxis dataKey="iter" stroke={axis} tick={{ fontSize: 11 }} />
                       <YAxis domain={[0, 1]} stroke={axis} tick={{ fontSize: 11 }} width={34} />
                       <Tooltip contentStyle={tip} labelFormatter={(v) => `iterasi ${v}`} formatter={(v: number) => [nf(v, 4), "α"]} />
                       <Line dataKey="alpha" stroke={INK} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
                     </LineChart>
-                  </ResponsiveContainer>
+)}</ZoomChart>
                 </div>
               </div>
               <div className="card">

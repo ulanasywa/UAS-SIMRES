@@ -163,6 +163,7 @@
 /* dua kolom simetris: Ukuran grid | Batuan reservoir */
 .gf-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; align-items: start; }
 .gf-cols .gf-fields { grid-template-columns: 1fr 1fr; }
+.gf-cols.sv-one { grid-template-columns: 1fr; } /* satu bagian penuh, selebar kartu tipe solver */
 .gf-field.wide { grid-column: 1 / -1; }
 .gf-input.ro { background: #f6f7f9; }
 .gf-input.ro:hover { background: #f6f7f9; }
@@ -182,25 +183,35 @@
 .sym-sub { font-size: 0.68em; font-weight: inherit; line-height: 0; margin-left: 0.5px; vertical-align: sub; }
 
 /* ------------------------------------------------------ ilustrasi pori */
-.pore { display: grid; grid-template-columns: minmax(0, 440px) minmax(280px, 480px); gap: 24px; align-items: start; }
-.pore-frame { position: relative; width: 100%; aspect-ratio: 720 / 560; border-radius: 16px; overflow: hidden; border: 2px solid rgba(29, 36, 48, 0.18); box-sizing: border-box; }
+.pore { display: grid; grid-template-columns: minmax(0, 460px) minmax(300px, 500px); gap: 28px; align-items: start; }
+.pore-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pore-frame { position: relative; width: 100%; aspect-ratio: 720 / 560; border-radius: 14px; overflow: hidden; border: 1px solid rgba(29, 36, 48, 0.16); box-sizing: border-box; }
 .pore-canvas, .pore-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.pore-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.pore-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: #f4f5f8; border-radius: 12px; }
-.pore-dot { flex: none; width: 32px; height: 32px; border-radius: 50%; }
+.pore-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0; padding: 0 2px; list-style: none; font-size: 12px; color: #4a5260; }
+.pore-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.pore-legend i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.pore-legend i.grain { border-radius: 3px; background: #d9d2c3; border: 1px solid #a79d88; box-sizing: border-box; }
+
+.pore-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pore-row { display: flex; align-items: center; gap: 14px; padding: 12px 16px; background: #f4f5f8; border-radius: 12px; }
+.pore-dot { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--c); }
 .pore-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.pore-sym { font-size: 20px; font-weight: 700; color: #111; margin-right: 8px; }
-.pore-name { font-size: 13.5px; font-weight: 600; color: #111; }
+.pore-head { display: flex; align-items: baseline; gap: 8px; }
+.pore-sym { font-size: 18px; font-weight: 700; color: #111; }
+.pore-name { font-size: 13px; font-weight: 600; color: #111; }
 .pore-desc { font-size: 12px; line-height: 1.4; color: #4a5260; }
-.pore-val { flex: none; font-size: 24px; font-weight: 700; color: #111; font-variant-numeric: tabular-nums; }
-.pore-bar { display: flex; height: 18px; border-radius: 9px; overflow: hidden; background: #e5e7ec; }
-.pore-bar i { display: block; min-width: 0; }
-.pore-note { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; color: #4a5260; }
-.pore-grain { flex: none; width: 14px; height: 14px; border-radius: 4px; background: #d9d2c3; border: 1px solid #a79d88; }
-.pore-eq { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 12px; background: #111; color: #fff; }
+.pore-num { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
+.pore-val { font-size: 22px; font-weight: 700; line-height: 1.15; color: #111; font-variant-numeric: tabular-nums; }
+.pore-pct { font-size: 11.5px; color: #6b7280; font-variant-numeric: tabular-nums; }
+
+.pore-bar { display: flex; height: 20px; border-radius: 10px; overflow: hidden; background: #e5e7ec; }
+.pore-bar i { display: grid; place-items: center; min-width: 0; font-style: normal; font-size: 11px; font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; }
+
+.pore-eq { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 12px; background: #111; color: #fff; }
 .pore-eq b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pore-eq span { font-size: 12px; line-height: 1.45; color: #d6dae1; }
-@media (max-width: 960px) { .pore { grid-template-columns: minmax(0, 440px); } }
+.pore-eq b em { font-style: normal; }
+.pore-eq span { font-size: 12px; line-height: 1.5; color: #d6dae1; }
+@media (max-width: 960px) { .pore { grid-template-columns: minmax(0, 460px); } }
 
 /* pilihan segmented (tab Sumur) */
 .gf-seg { display: flex; gap: 4px; margin-top: 10px; padding: 4px; border-radius: 10px; background: #f1f3f6; }
@@ -427,3 +438,6 @@
 .scale-switch button { padding: 4px 10px; border: 0; border-radius: 7px; background: transparent; font: inherit; font-size: 12px; font-weight: 600; color: #4a5260; cursor: pointer; }
 .scale-switch button.active { background: #111; color: #fff; }
 .scale-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0; font-size: 12.5px; }
+
+.gf-link { margin-left: 4px; padding: 2px 10px; border: 1px solid #b45309; border-radius: 6px; background: #fff; color: #92400e; font-size: 12px; font-weight: 600; cursor: pointer; }
+.gf-link:hover { background: #92400e; color: #fff; }

@@ -1,5 +1,6 @@
 import type { SimParams, SimResult } from "../types";
 import { Sym } from "./FormKit";
+import { LegendIcon } from "./LegendIcons";
 
 const nf = (v: number, d = 4) =>
   Number.isFinite(v)
@@ -30,10 +31,23 @@ export default function SaturationDiagnostic({
   const sg1 = pick(result.sg, nt - 1);
   const so1 = soOf(sw1, sg1);
 
+  const COLORS = { So: "#f47230", Sw: "#257de0", Sg: "#00b894" } as const;
+  const NAMES = { So: "Saturasi oil", Sw: "Saturasi air", Sg: "Saturasi gas" } as const;
+  const KINDS = { So: "so", Sw: "sw", Sg: "sg" } as const;
   const rows = [
-    { name: "So", a: so0, b: so1 },
-    { name: "Sw", a: sw0, b: sw1 },
-    { name: "Sg", a: sg0, b: sg1 },
+    { name: "So" as const, a: so0, b: so1 },
+    { name: "Sw" as const, a: sw0, b: sw1 },
+    { name: "Sg" as const, a: sg0, b: sg1 },
+  ].map((r) => {
+    const a = avg(r.a);
+    const b = avg(r.b);
+    return { ...r, avgA: a, avgB: b, delta: b - a, pct: a !== 0 ? (100 * (b - a)) / a : 0, lo: Math.min(...r.b), hi: Math.max(...r.b) };
+  });
+  const sign = (v: number) => (Math.abs(v) < 5e-5 ? "" : v > 0 ? "+" : "−");
+  const arrow = (v: number) => (Math.abs(v) < 5e-5 ? "→" : v > 0 ? "▲" : "▼");
+  const bars = [
+    { label: "Awal", v: { So: avg(so0), Sw: avg(sw0), Sg: avg(sg0) } },
+    { label: "Akhir", v: { So: avg(so1), Sw: avg(sw1), Sg: avg(sg1) } },
   ];
 
   const rf = (100 * result.summary.finalNpOStb) / result.summary.oipStb;
@@ -51,37 +65,64 @@ export default function SaturationDiagnostic({
           t = {nf(result.times[nt - 1], 1)} hari · RF {nf(rf, 2)}% OIP
         </span>
       </div>
-      <div className="table-wrap">
-        <table className="diag-table">
-          <thead>
-            <tr>
-              <th>Fasa</th>
-              <th>Awal rata-rata</th>
-              <th>Akhir rata-rata</th>
-              <th>Minimum akhir</th>
-              <th>Maksimum akhir</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.name}>
-                <td><b><Sym>{r.name}</Sym></b></td>
-                <td>{nf(avg(r.a))}</td>
-                <td>{nf(avg(r.b))}</td>
-                <td>{nf(Math.min(...r.b))}</td>
-                <td>{nf(Math.max(...r.b))}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="diag-grid">
+        {rows.map((r) => (
+          <div key={r.name} className="diag-card" style={{ ["--ph" as string]: COLORS[r.name] }}>
+            <div className="diag-card-h">
+              <LegendIcon kind={KINDS[r.name]} color={COLORS[r.name]} />
+              <b><Sym>{r.name}</Sym></b>
+              <span>{NAMES[r.name]}</span>
+            </div>
+            <div className="diag-big">{nf(r.avgB)}</div>
+            <small className="diag-cap">rata-rata akhir</small>
+            <div className="diag-delta">
+              <em className={r.delta > 5e-5 ? "up" : r.delta < -5e-5 ? "down" : ""}>
+                {arrow(r.delta)} {sign(r.delta)}{nf(Math.abs(r.delta))} ({sign(r.pct)}{nf(Math.abs(r.pct), 2)}%)
+              </em>
+              <span>dari {nf(r.avgA)} di awal</span>
+            </div>
+            <div className="diag-range" aria-label={`Rentang akhir ${nf(r.lo)} sampai ${nf(r.hi)}`}>
+              <div className="diag-track">
+                <i className="band" style={{ left: `${r.lo * 100}%`, width: `max(4px, ${(r.hi - r.lo) * 100}%)` }} />
+                <i className="mark start" style={{ left: `${r.avgA * 100}%` }} title={`Awal ${nf(r.avgA)}`} />
+                <i className="mark end" style={{ left: `${r.avgB * 100}%` }} title={`Akhir ${nf(r.avgB)}`} />
+              </div>
+              <div className="diag-ticks"><span>0</span><span>0,5</span><span>1</span></div>
+            </div>
+            <dl className="diag-mm">
+              <div><dt>Minimum akhir</dt><dd>{nf(r.lo)}</dd></div>
+              <div><dt>Maksimum akhir</dt><dd>{nf(r.hi)}</dd></div>
+            </dl>
+          </div>
+        ))}
       </div>
+
+      <div className="diag-comp">
+        <div className="diag-comp-h">
+          <b>Komposisi pori rata-rata</b>
+          <span className="diag-legend">
+            {(["So", "Sw", "Sg"] as const).map((k) => (
+              <span key={k}><i style={{ background: COLORS[k] }} /><Sym>{k}</Sym></span>
+            ))}
+          </span>
+        </div>
+        {bars.map((br) => (
+          <div key={br.label} className="diag-bar-row">
+            <span>{br.label}</span>
+            <div className="diag-bar">
+              {(["So", "Sw", "Sg"] as const).map((k) => (
+                <i key={k} style={{ flex: Math.max(0, br.v[k]), background: COLORS[k] }} title={`${k} ${nf(br.v[k])}`}>
+                  {br.v[k] >= 0.07 ? `${nf(100 * br.v[k], 1)}%` : ""}
+                </i>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+
       <div className="diag-meta">
-        <span>
-          <Sym>S_o</Sym> diturunkan dari 1 − <Sym>S_w</Sym> − <Sym>S_g</Sym>, jadi jumlah saturasi selalu 1
-        </span>
-        <span><Sym>So</Sym> minimum: {nf(Math.min(...so1))}</span>
-        <span><Sym>Sw</Sym>+<Sym>Sg</Sym> maksimum: {nf(Math.max(...sw1.map((v, i) => v + sg1[i])))}</span>
         <span>Tipe sumur: {lastParams.wellType === "water_injector" ? "Injektor air" : lastParams.wellType === "gas_injector" ? "Injektor gas" : "Produser oil"}</span>
+        <span>Sw+Sg maksimum: {nf(Math.max(...sw1.map((v, i) => v + sg1[i])))}</span>
       </div>
       <div className="note-inline">
         <Sym>{waterflood

@@ -49,16 +49,10 @@ export default function NewtonForm({
 
         <section className="gf-section">
           <header>
-            <h3>Batas langkah dan perturbasi</h3>
-            <p>Pembatas ukuran langkah dan turunan numerik Jacobian.</p>
+            <h3>Perturbasi Jacobian</h3>
+            <p>Ukuran pergeseran variabel untuk turunan numerik Jacobian.</p>
           </header>
           <div className="gf-fields">
-            <Field info={I("dpMax")} active={active} onInfo={toggle}>
-              <NumInput label="Batas Δp per langkah waktu" value={params.dpMaxIterPsia} step={50} unit="psi" onChange={set("dpMaxIterPsia")} />
-            </Field>
-            <Field info={I("dsMax")} active={active} onInfo={toggle}>
-              <NumInput label="Batas ΔSw, ΔSg per langkah waktu" value={params.dsMaxIter} step={0.05} onChange={set("dsMaxIter")} />
-            </Field>
             <Field info={I("pertP")} active={active} onInfo={toggle}>
               <NumInput label="Perturbasi p (relatif)" value={params.perturbDpRel} step={1e-5} onChange={set("perturbDpRel")} />
             </Field>

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SimParams } from "../types";
 import { getWells, TYPE_LABEL } from "../wells";
 import WellIcon from "./WellIcon";
+import { isMuted, setMuted, startRunSound } from "../meow";
 
 const fmt = (ms: number) => {
   const s = ms / 1000;
@@ -10,8 +11,18 @@ const fmt = (ms: number) => {
 };
 
 /** Lapisan proses saat simulasi berjalan: maskot sumur melompat, waktu berjalan, dan ringkasan kasus yang dihitung. */
-export default function RunOverlay({ params }: { params: SimParams }) {
+export default function RunOverlay({ params, onCancel }: { params: SimParams; onCancel: () => void }) {
   const [ms, setMs] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
+  const [muted, setMutedState] = useState(isMuted);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  // suara (klip bila ada, jika tidak kucing mengeong) selama simulasi berjalan; berhenti otomatis saat overlay hilang
+  useEffect(() => startRunSound(() => mutedRef.current), []);
+  const toggleMute = () => {
+    setMuted(!muted);
+    setMutedState(!muted);
+  };
   useEffect(() => {
     const t0 = performance.now();
     const id = window.setInterval(() => setMs(performance.now() - t0), 100);
@@ -22,6 +33,15 @@ export default function RunOverlay({ params }: { params: SimParams }) {
   return (
     <div className="ro-backdrop" role="status" aria-live="polite">
       <div className="ro-card">
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-label={muted ? "Nyalakan suara kucing" : "Matikan suara kucing"}
+          title={muted ? "Nyalakan suara kucing" : "Matikan suara kucing"}
+          style={{ position: "absolute", top: 10, right: 12, background: "none", border: "none", cursor: "pointer", fontSize: 18, lineHeight: 1 }}
+        >
+          {muted ? "🔇" : "🔊"}
+        </button>
         <div className="ro-mascots" aria-hidden="true">
           {wells.slice(0, 6).map((w, k) => (
             <span key={k} className="ro-hop" style={{ animationDelay: `${k * 0.14}s` }}>
@@ -33,6 +53,14 @@ export default function RunOverlay({ params }: { params: SimParams }) {
         <p>Newton-Raphson fully implicit, dihitung oleh Python (simres_py)</p>
         <div className="ro-timer">{fmt(ms)}</div>
         <div className="ro-bar" aria-hidden="true"><i /></div>
+        <button
+          type="button"
+          className="ro-cancel"
+          disabled={cancelling}
+          onClick={() => { setCancelling(true); onCancel(); }}
+        >
+          {cancelling ? "Membatalkan..." : "Batalkan"}
+        </button>
         <div className="ro-chips">
           <span>Grid {params.nx} × {params.ny}</span>
           <span>{params.tEndDay} hari</span>
@@ -48,7 +76,7 @@ export default function RunOverlay({ params }: { params: SimParams }) {
             </li>
           ))}
         </ul>
-        <small>Grid besar atau solver iteratif butuh waktu lebih lama. Hasil lama tetap aman sampai proses selesai.</small>
+        <small>Grid besar atau solver iteratif butuh waktu lebih lama. Hasil lama tetap aman sampai proses selesai, atau jika dibatalkan.</small>
       </div>
     </div>
   );

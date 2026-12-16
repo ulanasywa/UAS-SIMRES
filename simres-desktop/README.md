@@ -193,5 +193,5 @@ bisa dilewati dan gunakan toolchain MSVC bawaan.
 
 - Tabel SWOF dari xlsm hanya memiliki tiga baris, sehingga air praktis tidak bergerak.
 - Free gas tidak diproduksi pada model sumur ini, hanya gas terlarut.
-- Model black oil jenuh, tanpa phase switching.
+- Model black oil dengan fase saturated dan undersaturated per sel. Variabel ketiga sel adalah Sg (saturated) atau Rso (undersaturated, Sg = 0); sel berpindah fase otomatis saat tekanan melewati Pb atau saat gas bebas habis (primary variable switching).
 - Tekanan awal dan laju dapat diubah dari panel, tetapi data PVT dan kr tetap.

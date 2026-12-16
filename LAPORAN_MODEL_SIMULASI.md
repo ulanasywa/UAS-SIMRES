@@ -175,7 +175,7 @@ tekanan hanya sekitar 13 psi dan pola penurunan berbentuk radial di sekitar sumu
 
 - **Air praktis immobile** karena tabel SWOF dari xlsm hanya punya tiga baris dan $k_{rw} = 0$ sampai $S_w \approx 1$. Ini konsekuensi data, bukan kesalahan solver.
 - **Free gas tidak diproduksi** pada model sumur ini; hanya gas terlarut yang keluar bersama oil, sesuai PRD.
-- **Black oil jenuh**: $R_{so}$ dipakai, $R_{sw} = 0$, tanpa phase switching.
+- **Black oil saturated dan undersaturated**: $R_{sw} = 0$. Sel saturated memakai $S_g$ sebagai variabel ketiga dan tabel PVT jenuh terhadap $p$. Sel undersaturated ($p > P_b$, $S_g = 0$) memakai $R_{so}$ sebagai variabel ketiga, dengan $B_o(p) = B_o(P_{b,sel})\,e^{-c_o (p - P_{b,sel})}$, $\mu_o = \mu_o(P_{b,sel})$, dan $P_{b,sel}$ dari balikan tabel $R_{so}(p)$. Perpindahan fase per sel (primary variable switching): saturated ke undersaturated bila $S_g < 0$ setelah update Newton, undersaturated ke saturated bila $R_{so} > R_{so}^{sat}(p)$. Kedua formulasi berhimpit di batas fase ($S_g = 0$, $R_{so} = R_{so}^{sat}(p)$), sehingga neraca massa tidak melompat. Bila $p_0 > P_b$, semua sel mulai undersaturated dan $S_{g0}$ diabaikan.
 - **Tanpa gravity dan kapiler**, sehingga tekanan ketiga fasa identik.
 
 ## 9. Cara menjalankan

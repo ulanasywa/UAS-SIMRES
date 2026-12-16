@@ -12,12 +12,18 @@ const NEED_RUN = "Jalankan simulasi (tombol ▶) untuk mengisi angka ini.";
 const INITIAL_STATE: CodeBlock = {
   label: "model.py · Model.initial_state",
   lang: "py",
-  src: `def initial_state(self) -> np.ndarray:
-    x = np.zeros(3 * self.grid.n)
+  src: `def initial_state(self):
+    n = self.grid.n
+    x = np.zeros(3 * n)
     x[0::3] = self.cfg.p0_psia
     x[1::3] = self.cfg.sw0
-    x[2::3] = self.cfg.sg0
-    return x`,
+    if self.initial_undersat():  # p0 > Pb dan sg0 = 0: semua sel undersaturated
+        sat = np.zeros(n, dtype=bool)
+        x[2::3] = rs_sat(Pb)  # Rso, gas terlarut penuh; Sg = 0
+    else:
+        sat = np.ones(n, dtype=bool)
+        x[2::3] = self.cfg.sg0  # Sg
+    return x, sat`,
 };
 
 const SAT_CHECK: CodeBlock = {
@@ -45,7 +51,7 @@ export const INIT_INFO: InfoEntry[] = [
     unit: "psia",
     what: "Tekanan reservoir saat t = 0, sama di semua sel. Titik awal iterasi Newton untuk tekanan.",
     code: [
-      { ...INITIAL_STATE, hl: [3] },
+      { ...INITIAL_STATE, hl: [4] },
       {
         label: "simulate.py · _validate",
         lang: "py",
@@ -69,7 +75,7 @@ export const INIT_INFO: InfoEntry[] = [
     symbol: "S_w0",
     title: "Saturasi air awal",
     what: "Fraksi ruang pori yang berisi air saat t = 0, seragam di semua sel.",
-    code: [{ ...INITIAL_STATE, hl: [4] }, SAT_CHECK],
+    code: [{ ...INITIAL_STATE, hl: [5] }, SAT_CHECK],
     how: [
       "sw0 ditulis ke slot Sw semua sel lewat x[1::3].",
       "Syaratnya sw0 ≥ 0 dan sw0 + sg0 < 1, supaya saturasi oil masih positif. Kalau tidak, simulasi ditolak.",
@@ -83,7 +89,7 @@ export const INIT_INFO: InfoEntry[] = [
     title: "Saturasi gas awal",
     what: "Fraksi ruang pori yang berisi gas bebas saat t = 0, seragam di semua sel.",
     code: [
-      { ...INITIAL_STATE, hl: [5] },
+      { ...INITIAL_STATE, hl: [6, 11] },
       {
         label: "model.py · Model.inventory",
         lang: "py",
@@ -92,7 +98,8 @@ export const INIT_INFO: InfoEntry[] = [
       },
     ],
     how: [
-      "sg0 ditulis ke slot Sg semua sel lewat x[2::3].",
+      "sg0 ditulis ke slot Sg semua sel lewat x[2::3] setiap kali sg0 > 0: gas bebas ada berarti oil sudah jenuh, walau p0 di atas Pb.",
+      "Kalau p0 > Pb dan sg0 = 0, semua sel mulai undersaturated: slot ketiga berisi Rso(Pb).",
       "Gas di tempat = gas bebas (Sg / Bg) ditambah gas terlarut dalam oil (Rso · So / Bo).",
       "Jadi GIP awal tetap ada walaupun Sg0 = 0, karena oil mengandung gas terlarut.",
     ],
@@ -140,7 +147,7 @@ ao = pv * so / f.bo`,
         lang: "py",
         src: `ao = pv * so / f.bo
 # ...
-ao0, aw0, ag0 = model.inventory(x[0::3], x[1::3], x[2::3])
+ao0, aw0, ag0 = model.inventory(x, sat)
 n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
         hl: [1, 4],
       },
@@ -164,7 +171,7 @@ n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
         lang: "py",
         src: `aw = pv * sw / f.bw
 # ...
-ao0, aw0, ag0 = model.inventory(x[0::3], x[1::3], x[2::3])
+ao0, aw0, ag0 = model.inventory(x, sat)
 n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
         hl: [1, 4],
       },
@@ -187,7 +194,7 @@ n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
         lang: "py",
         src: `ag = pv * (sg / f.bg + f.rso * so / f.bo)
 # ...
-ao0, aw0, ag0 = model.inventory(x[0::3], x[1::3], x[2::3])
+ao0, aw0, ag0 = model.inventory(x, sat)
 n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
         hl: [1, 4],
       },

@@ -5,9 +5,42 @@ use serde_json::Value;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+
+/// Pesan error yang dikembalikan `simulate` bila run dibatalkan (dicocokkan persis oleh UI).
+pub const CANCEL_MSG: &str = "dibatalkan";
+
+/// PID proses Python yang sedang menghitung (None bila tidak ada run). Dipakai `cancel` untuk mematikannya.
+static CURRENT_PID: Mutex<Option<u32>> = Mutex::new(None);
+static CANCELLED: AtomicBool = AtomicBool::new(false);
+
+fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        // /T ikut mematikan anak proses (mis. python yang dibuka lewat peluncur `py`)
+        let mut c = Command::new("taskkill");
+        c.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+        c.creation_flags(0x0800_0000);
+        let _ = c.status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+}
+
+/// Batalkan run yang sedang berjalan: matikan proses Python-nya. Tidak melakukan apa-apa bila tidak ada run.
+pub fn cancel() {
+    let pid = *CURRENT_PID.lock().unwrap();
+    if let Some(pid) = pid {
+        CANCELLED.store(true, Ordering::SeqCst);
+        kill_tree(pid);
+    }
+}
 
 /// Folder yang berisi paket `simres_py`: env `SIMRES_PY_DIR`, lalu folder proyek (saat dev), lalu sekitar file exe.
 fn find_module_dir() -> Option<PathBuf> {
@@ -53,6 +86,7 @@ pub fn simulate(params: Value) -> Result<Value, String> {
             .to_string()
     })?;
     let payload = serde_json::to_vec(&params).map_err(|e| format!("gagal menyiapkan parameter: {e}"))?;
+    CANCELLED.store(false, Ordering::SeqCst);
 
     let mut last_err = String::from("Python tidak ditemukan");
     for (exe, pre) in python_candidates() {
@@ -75,10 +109,25 @@ pub fn simulate(params: Value) -> Result<Value, String> {
             }
             Err(e) => return Err(format!("gagal menjalankan `{exe}`: {e}")),
         };
+        *CURRENT_PID.lock().unwrap() = Some(child.id());
+        if CANCELLED.load(Ordering::SeqCst) {
+            kill_tree(child.id()); // cancel masuk tepat setelah spawn
+        }
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(&payload).map_err(|e| format!("gagal mengirim parameter ke Python: {e}"))?;
+            if let Err(e) = stdin.write_all(&payload) {
+                *CURRENT_PID.lock().unwrap() = None;
+                if CANCELLED.swap(false, Ordering::SeqCst) {
+                    return Err(CANCEL_MSG.to_string());
+                }
+                return Err(format!("gagal mengirim parameter ke Python: {e}"));
+            }
         } // stdin ditutup di sini sehingga Python membaca sampai EOF
-        let out = child.wait_with_output().map_err(|e| format!("gagal menunggu Python: {e}"))?;
+        let out = child.wait_with_output();
+        *CURRENT_PID.lock().unwrap() = None;
+        if CANCELLED.swap(false, Ordering::SeqCst) {
+            return Err(CANCEL_MSG.to_string());
+        }
+        let out = out.map_err(|e| format!("gagal menunggu Python: {e}"))?;
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
 
         if out.status.success() {
