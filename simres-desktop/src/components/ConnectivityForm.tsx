@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import type { SimParams } from "../types";
 import type { CodeBlock } from "../gridInfo";
 import CodeView from "./CodeView";
+import { useInfoHost } from "./InfoHost";
+import { CONN_INFO } from "../connInfo";
 import "../gridform.css";
 
 const BETA_C = 0.001127;
@@ -76,6 +78,7 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
   });
   const [focus, setFocus] = useState<Dir | null>(null);
   const [tab, setTab] = useState<Tab>("index");
+  const { I, drawer, mark } = useInfoHost(CONN_INFO, params);
 
   // grid bisa berubah dari halaman lain
   useEffect(() => {
@@ -146,10 +149,12 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
 
   return (
     <div className="cn">
+      {mark}
+      {drawer}
       <div className="cn-sum">
-        <div><span>Koneksi antar blok</span><b>{nInt(nx_conn + ny_conn)} <em><i style={{ color: CX }}>x {nInt(nx_conn)}</i> · <i style={{ color: CY }}>y {nInt(ny_conn)}</i></em></b></div>
-        <div><span>Batas luar</span><b>No-flow</b></div>
-        <div><span>Pembobotan fluks</span><b>Upstream</b></div>
+        <div><span>Koneksi antar blok{I("nconn")}</span><b>{nInt(nx_conn + ny_conn)} <em><i style={{ color: CX }}>x {nInt(nx_conn)}</i> · <i style={{ color: CY }}>y {nInt(ny_conn)}</i></em></b></div>
+        <div><span>Batas luar{I("boundary")}</span><b>No-flow</b></div>
+        <div><span>Pembobotan fluks{I("upstream")}</span><b>Upstream</b></div>
       </div>
 
       <div className="cn-main">
@@ -312,7 +317,7 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
                 <p className="cn-lead">Sebelum solver jalan, grid cuma jadi daftar: nomor tiap blok dan pasangan blok yang bersebelahan.</p>
                 <div className="mf-row">
                   <span className="mf-eq">
-                    <V>n</V> = <V>i</V> + <V>N</V><Sub>x</Sub>(<V>j</V> − 1)
+                    <V>n</V> = <V>i</V> + <V>N</V><Sub>x</Sub>(<V>j</V> − 1){I("index")}
                   </span>
                   <span className="mf-num">
                     blok ini: {me} = {sel.i} + {nx}({sel.j} − 1), dengan <V>i</V> = 1…{nx}, <V>j</V> = 1…{ny}
@@ -320,7 +325,7 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
                 </div>
                 <div className="mf-row">
                   <span className="mf-eq mf-small">
-                    kiri <V>n</V> − 1{"  "}kanan <V>n</V> + 1{"  "}bawah <V>n</V> − <V>N</V><Sub>x</Sub>{"  "}atas <V>n</V> + <V>N</V><Sub>x</Sub>
+                    kiri <V>n</V> − 1{"  "}kanan <V>n</V> + 1{"  "}bawah <V>n</V> − <V>N</V><Sub>x</Sub>{"  "}atas <V>n</V> + <V>N</V><Sub>x</Sub>{I("nbr")}
                   </span>
                   <span className="mf-num">
                     {nbrs.map((n) => (n.ok ? `${n.label.toLowerCase()} ${n.b}` : `${n.label.toLowerCase()} tidak ada (no-flow)`)).join(" · ")}
@@ -329,7 +334,7 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
                 </div>
                 <div className="mf-row">
                   <span className="mf-eq">
-                    <V>N</V><Sub>koneksi</Sub> = (<V>N</V><Sub>x</Sub> − 1)<V>N</V><Sub>y</Sub> + <V>N</V><Sub>x</Sub>(<V>N</V><Sub>y</Sub> − 1)
+                    <V>N</V><Sub>koneksi</Sub> = (<V>N</V><Sub>x</Sub> − 1)<V>N</V><Sub>y</Sub> + <V>N</V><Sub>x</Sub>(<V>N</V><Sub>y</Sub> − 1){I("nconn")}
                   </span>
                   <span className="mf-num">
                     = ({nx} − 1)·{ny} + {nx}·({ny} − 1) = {nInt(nx_conn)} + {nInt(ny_conn)} = <b>{nInt(nx_conn + ny_conn)}</b>
@@ -343,13 +348,13 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
                 <p className="cn-lead">Bobot tiap koneksi: seberapa mudah fluida lewat. Dihitung sekali dari geometri dan permeabilitas, lalu diserahkan ke solver.</p>
                 <div className={`mf-row${focusN?.axis === "x" ? " hot" : ""}`}>
                   <span className="mf-eq">
-                    <V>T</V><Sub>x</Sub> = <V>β</V><Sub>c</Sub> · <V>k</V> · <Frac n={<><V>Δy</V> · <V>h</V></>} d={<V>Δx</V>} />
+                    <V>T</V><Sub>x</Sub> = <V>β</V><Sub>c</Sub> · <V>k</V> · <Frac n={<><V>Δy</V> · <V>h</V></>} d={<V>Δx</V>} />{I("tx")}
                   </span>
                   <span className="mf-num">= {nf(BETA_C)} × {nf(kMd)} × <Frac n={<>{nf(dyFt)} × {nf(hFt)}</>} d={nf(dxFt)} /> = <b>{nf(tx)}</b></span>
                 </div>
                 <div className={`mf-row${focusN?.axis === "y" ? " hot" : ""}`}>
                   <span className="mf-eq">
-                    <V>T</V><Sub>y</Sub> = <V>β</V><Sub>c</Sub> · <V>k</V> · <Frac n={<><V>Δx</V> · <V>h</V></>} d={<V>Δy</V>} />
+                    <V>T</V><Sub>y</Sub> = <V>β</V><Sub>c</Sub> · <V>k</V> · <Frac n={<><V>Δx</V> · <V>h</V></>} d={<V>Δy</V>} />{I("ty")}
                   </span>
                   <span className="mf-num">= {nf(BETA_C)} × {nf(kMd)} × <Frac n={<>{nf(dxFt)} × {nf(hFt)}</>} d={nf(dyFt)} /> = <b>{nf(ty)}</b></span>
                 </div>
@@ -365,7 +370,7 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
                 <p className="cn-lead">Yang dibutuhkan solver dari halaman ini: daftar tetangga dan <V>T</V>. Dari situ pola nonzero Jacobian sudah bisa ditentukan.</p>
                 <div className="mf-row">
                   <span className="mf-eq">
-                    kolom nonzero baris blok <V>n</V>: {"{"}<V>n</V>{"}"} ∪ tetangga(<V>n</V>)
+                    kolom nonzero baris blok <V>n</V>: {"{"}<V>n</V>{"}"} ∪ tetangga(<V>n</V>){I("pattern")}
                   </span>
                   <span className="mf-num">
                     blok {me}: {"{"}{[me, ...active.map((n) => n.b)].join(", ")}{"}"}: {active.length + 1} blok × 3 unknown [<V>p</V>, <V>S</V><Sub>w</Sub>, <V>S</V><Sub>g</Sub>] = <b>{3 * (active.length + 1)}</b> kolom per persamaan
@@ -373,7 +378,7 @@ export default function ConnectivityForm({ params }: { params: SimParams }) {
                 </div>
                 <div className="mf-row">
                   <span className="mf-eq">
-                    blok 3×3 = <V>N</V> + 2<V>N</V><Sub>koneksi</Sub>
+                    blok 3×3 = <V>N</V> + 2<V>N</V><Sub>koneksi</Sub>{I("blocks")}
                   </span>
                   <span className="mf-num">
                     = {nInt(nx * ny)} + 2 × {nInt(nx_conn + ny_conn)} = <b>{nInt(nx * ny + 2 * (nx_conn + ny_conn))}</b> blok (diagonal + dua arah tiap koneksi), tiap blok 9 entri

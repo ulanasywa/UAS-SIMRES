@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { SimParams, SimResult } from "../types";
 import {
   ALPHA_C, PVT_SAT, REF, SGOF, SWOF, fmtNum, underRows,
@@ -7,6 +7,9 @@ import {
 } from "../pvtData";
 import EditableTable, { type Col } from "./EditableTable";
 import { NumInput, Sym } from "./FormKit";
+import { InfoProvider, useInfoHost } from "./InfoHost";
+import { PVT_INFO } from "../pvtInfo";
+import { ROCK_INFO } from "../rockInfo";
 import GridForm from "./GridForm";
 import InitForm from "./InitForm";
 import ConnectivityForm from "./ConnectivityForm";
@@ -16,8 +19,10 @@ import SolverForm from "./SolverForm";
 import WellsForm from "./WellsForm";
 import { KrCharts, PvtCharts } from "./PropertyCharts";
 import SaturationCharts from "./SaturationCharts";
+import NumericPage from "./NumericPage";
+import ValidationPage from "./ValidationPage";
 
-type PanelId = "grid" | "init" | "time" | "newton" | "solver" | "connect" | "wells" | "fluid" | "rock" | "sat";
+type PanelId = "grid" | "init" | "time" | "newton" | "solver" | "connect" | "wells" | "fluid" | "rock" | "sat" | "numeric" | "theis" | "thiem";
 export type PageId = PanelId | "result";
 
 const nf = (v: number, d = 0) =>
@@ -26,7 +31,7 @@ const nf = (v: number, d = 0) =>
     : "-";
 
 /** Kartu konstanta referensi (read-only). */
-function ConstGrid({ items }: { items: { sym: string; name: string; val: string; unit?: string }[] }) {
+function ConstGrid({ items, I }: { items: { sym: string; name: string; val: string; unit?: string; info?: string }[]; I?: (k: string) => React.ReactNode }) {
   return (
     <div className="const-grid">
       {items.map((it) => (
@@ -34,10 +39,37 @@ function ConstGrid({ items }: { items: { sym: string; name: string; val: string;
           <div className="const-top">
             <b className="const-sym"><Sym>{it.sym}</Sym></b>
             <span className="const-name">{it.name}</span>
+            {it.info && I ? I(it.info) : null}
           </div>
           <div className="const-val">
             {it.val}
             {it.unit ? <i>{it.unit}</i> : null}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Konstanta fluida yang bisa diganti; semua dalam satu baris. Yang bertanda "unused" hanya disimpan, belum dipakai mesin. */
+function ConstEditGrid({ items, params, setParams, I }: {
+  items: { sym: string; name: string; tip: string; key: keyof SimParams; step: number; unit: string; unused?: boolean; info?: string }[];
+  I?: (k: string) => React.ReactNode;
+  params: SimParams;
+  setParams: React.Dispatch<React.SetStateAction<SimParams>>;
+}) {
+  return (
+    <div className="const-grid const-edit">
+      {items.map((it) => (
+        <div className={"const" + (it.unused ? " const-unused" : "")} key={it.key} title={it.tip}>
+          <div className="const-top">
+            <b className="const-sym"><Sym>{it.sym}</Sym></b>
+            <span className="const-name">{it.name}</span>
+            {it.info && I ? I(it.info) : null}
+          </div>
+          <div className="const-val">
+            <NumInput label={it.name} value={params[it.key] as number} step={it.step} unit={it.unit}
+              onChange={(v) => setParams((p) => ({ ...p, [it.key]: v }))} />
           </div>
         </div>
       ))}
@@ -131,6 +163,28 @@ const ICONS: Record<PageId, React.ReactNode> = {
       <path d="M17.5 4.2c1.3 1.6 2 2.7 2 3.6a2 2 0 1 1-4 0c0-.9.7-2 2-3.6Z" />
     </svg>
   ),
+  numeric: (
+    <svg {...svgProps}>
+      <path d="M4 4v16h16" />
+      <path d="M7.5 7c1.4 7.2 4.6 9.2 11.5 9.6" />
+      <circle cx="7.5" cy="7" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="11.6" cy="13.6" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="16.6" r="1.1" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  theis: (
+    <svg {...svgProps}>
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <path d="M8.4 8.4a5.1 5.1 0 0 0 0 7.2M15.6 8.4a5.1 5.1 0 0 1 0 7.2" />
+      <path d="M5.6 5.6a9.1 9.1 0 0 0 0 12.8M18.4 5.6a9.1 9.1 0 0 1 0 12.8" />
+    </svg>
+  ),
+  thiem: (
+    <svg {...svgProps}>
+      <ellipse cx="12" cy="6.2" rx="8" ry="2.6" />
+      <path d="M4 6.2c0 6 5.6 7 8 13 2.4-6 8-7 8-13" />
+    </svg>
+  ),
   connect: (
     <svg {...svgProps}>
       <circle cx="5.5" cy="6" r="2.4" />
@@ -142,6 +196,8 @@ const ICONS: Record<PageId, React.ReactNode> = {
 };
 
 const TITLES: Record<PageId, string> = {
+  theis: "Validasi Theis",
+  thiem: "Validasi Thiem",
   result: "Hasil simulasi",
   grid: "Grid",
   init: "Initial condition",
@@ -153,10 +209,12 @@ const TITLES: Record<PageId, string> = {
   fluid: "Fluid properties",
   rock: "Rock properties",
   sat: "Grafik saturasi",
+  numeric: "Numerik & solver",
 };
 
 const ORDER: PanelId[] = ["grid", "init", "time", "newton", "solver", "connect", "wells"];
 const DATA_ORDER: PanelId[] = ["fluid", "rock"];
+const VALID_ORDER: PanelId[] = ["theis", "thiem"];
 
 /* ----------------------------------------------------------------- fields */
 function NumField({
@@ -243,6 +301,10 @@ export default function SettingsToolbar({
   useEffect(() => {
     scrollRef.current?.scrollTo(0, 0);
   }, [page]);
+  // tombol "i" dan panel penjelasan untuk halaman PVT dan Rock
+  const infoEntries = useMemo(() => (page === "fluid" ? PVT_INFO : page === "rock" ? ROCK_INFO : []), [page]);
+  const host = useInfoHost(infoEntries, params, result);
+  const I = host.I;
 
   const num = (key: keyof SimParams, int = false) => (
     <NumField
@@ -291,8 +353,9 @@ export default function SettingsToolbar({
         return <WellsForm params={params} setParams={setParams} />;
 
       case "fluid": {
-        const under = underRows(params.pvt, params.pb);
+        const under = underRows(params.pvt, params.pb, params.coPsiInv, params.cwPsiInv);
         const setPvt = (rows: PvtRow[]) => setParams((p) => ({ ...p, pvt: rows }));
+        const PVT_KEY: Partial<Record<keyof PvtRow, string>> = { p: "interp", bo: "bo", muo: "muo", rso: "rso", bgRcf: "bg", mug: "mug", bw: "bw", muw: "muw", rsw: "rsw" };
         const pvtCol = (
           label: string,
           unit: string | undefined,
@@ -300,6 +363,7 @@ export default function SettingsToolbar({
         ): Col<PvtRow> => ({
           label,
           unit,
+          info: PVT_KEY[key],
           get: (r) => r[key],
           set: (r, v) => ({ ...r, [key]: v }),
         });
@@ -309,19 +373,19 @@ export default function SettingsToolbar({
           pvtCol("μo", "cP", "muo"),
           pvtCol("Rso", "scf/STB", "rso"),
           pvtCol("Bg", "rcf/scf", "bgRcf"),
-          { label: "Bg", unit: "rb/scf", get: (r) => r.bgRcf / ALPHA_C },
+          { label: "Bg", unit: "rb/scf", info: "bg", get: (r) => r.bgRcf / ALPHA_C },
           pvtCol("μg", "cP", "mug"),
           pvtCol("Bw", "rb/STB", "bw"),
           pvtCol("μw", "cP", "muw"),
           pvtCol("Rsw", "scf/STB", "rsw"),
         ];
-        const underCols: { label: string; unit: string; key: keyof UnderRow }[] = [
-          { label: "p", unit: "psia", key: "p" },
-          { label: "Bo", unit: "rb/STB", key: "bo" },
-          { label: "μo", unit: "cP", key: "muo" },
-          { label: "Rso", unit: "scf/STB", key: "rso" },
-          { label: "Bw", unit: "rb/STB", key: "bw" },
-          { label: "μw", unit: "cP", key: "muw" },
+        const underCols: { label: string; unit: string; key: keyof UnderRow; info: string }[] = [
+          { label: "p", unit: "psia", key: "p", info: "interp" },
+          { label: "Bo", unit: "rb/STB", key: "bo", info: "bo" },
+          { label: "μo", unit: "cP", key: "muo", info: "muo" },
+          { label: "Rso", unit: "scf/STB", key: "rso", info: "rso" },
+          { label: "Bw", unit: "rb/STB", key: "bw", info: "bw" },
+          { label: "μw", unit: "cP", key: "muw", info: "muw" },
         ];
         const gap = Math.abs(params.p0Psia - params.pb);
         const pvtErr = pvtIssues(params.pvt);
@@ -333,15 +397,16 @@ export default function SettingsToolbar({
         const pvtHi = params.pvt[params.pvt.length - 1]?.p;
         const pbOut = params.pvt.length >= 2 && pvtErr.length === 0 && (params.pb < pvtLo || params.pb > pvtHi);
         const setPb = (v: number) => setParams((p) => ({ ...p, pb: v }));
-        const freeGas = params.sg0 > 0; // ada gas bebas awal: oil jenuh, sel mulai saturated
-        const isUnder = params.p0Psia > params.pb && !freeGas; // p0 di atas Pb tanpa gas bebas: undersaturated
+        // skala indikator posisi p₀ terhadap Pb: 0 sampai sedikit di atas nilai terbesar
+        const gaugeMax = Math.max(100, Math.ceil((Math.max(params.p0Psia, params.pb) * 1.15) / 500) * 500);
+        const gaugePct = (v: number) => Math.min(100, Math.max(0, (v / gaugeMax) * 100));
+        const gaugePb = gaugePct(params.pb);
+        const gaugeP0 = gaugePct(params.p0Psia);
+        const isUnder = params.p0Psia > params.pb; // p0 di atas Pb: undersaturated (Sg0 diabaikan); selain itu saturated
         return (
           <>
-            <div className="pvt-title">Bubble point</div>
+            <div className="pvt-title">Bubble point{I("pb")}</div>
             <div className="pvt-pb">
-              <div className="pvt-pb-in">
-                <NumInput label="Tekanan bubble point Pb" value={params.pb} step={100} unit="psia" onChange={setPb} />
-              </div>
               <div className={`pvt-pb-info ${isUnder ? "is-under" : "is-sat"}`}>
                 <div className="pvt-pb-head">
                   <span className="pvt-pb-chip">{isUnder ? "Undersaturated" : "Saturated"}</span>
@@ -351,50 +416,49 @@ export default function SettingsToolbar({
                       <b>{fmtNum(params.p0Psia)} <i>psia</i></b>
                     </div>
                     <span className="pvt-pb-op">{params.p0Psia > params.pb ? ">" : "≤"}</span>
-                    <div>
+                    <div className="pvt-pb-edit">
                       <small>Bubble point Pb</small>
-                      <b>{fmtNum(params.pb)} <i>psia</i></b>
+                      <NumInput label="Tekanan bubble point Pb" value={params.pb} step={100} unit="psia" onChange={setPb} />
                     </div>
                   </div>
-                  <span className="pvt-pb-gap">
-                    {isUnder
-                      ? `${fmtNum(gap)} psia di atas Pb, tekanan harus turun sejauh itu sebelum gas keluar`
-                      : freeGas && params.p0Psia > params.pb
-                        ? `S_g0 = ${fmtNum(params.sg0)} > 0: gas bebas sudah ada, jadi sel mulai saturated walau p₀ di atas Pb`
-                      : gap === 0
-                        ? "tepat di Pb, gas siap keluar begitu tekanan turun"
-                        : `${fmtNum(gap)} psia di bawah Pb, gas bebas sudah ada`}
-                  </span>
+                  <div className="pvt-pb-gauge">
+                    <div className="pvt-gauge-track" role="img" aria-label={`p₀ ${fmtNum(params.p0Psia)} psia terhadap Pb ${fmtNum(params.pb)} psia`}>
+                      <i className="sat" style={{ width: `${gaugePb}%` }} />
+                      <i className="und" style={{ width: `${100 - gaugePb}%` }} />
+                      <span className="mk pb" style={{ left: `${gaugePb}%` }}><em>Pb</em></span>
+                      <span className="mk p0" style={{ left: `${gaugeP0}%` }}><em>p₀</em></span>
+                    </div>
+                    <div className="pvt-gauge-scale"><span>0</span><span>{fmtNum(gaugeMax)} psia</span></div>
+                    <span className="pvt-pb-gap"><Sym>{isUnder
+                        ? `${fmtNum(gap)} psia di atas Pb, tekanan harus turun sejauh itu sebelum gas keluar`
+                        : gap === 0
+                          ? "tepat di Pb, gas siap keluar begitu tekanan turun"
+                          : `${fmtNum(gap)} psia di bawah Pb, free gas sudah ada`}</Sym></span>
+                  </div>
                 </div>
                 <dl>
                   <div className={"u" + (isUnder ? " on" : "")}>
                     <dt>Undersaturated <em>p &gt; Pb</em></dt>
                     <dd>
-                      Semua gas terlarut di oil, tidak ada gas bebas (S<sub>g</sub> = 0). Tekanan turun membuat oil mengembang,
+                      Semua gas terlarut di oil, tidak ada free gas (S<sub>g</sub> = 0). Tekanan turun membuat oil mengembang,
                       B<sub>o</sub> = B<sub>o</sub>(Pb)·exp[−c<sub>o</sub>(p−Pb)], sedangkan R<sub>so</sub> dan μ<sub>o</sub> tetap.
                     </dd>
                   </div>
                   <div className={"s" + (!isUnder ? " on" : "")}>
                     <dt>Saturated <em>p ≤ Pb</em></dt>
                     <dd>
-                      Oil jenuh dan ada gas bebas. R<sub>so</sub>, B<sub>o</sub>, μ<sub>o</sub> mengikuti tabel saturated:
+                      Oil jenuh dan ada free gas. R<sub>so</sub>, B<sub>o</sub>, μ<sub>o</sub> mengikuti tabel saturated:
                       tekanan turun, gas keluar dari larutan, S<sub>g</sub> terbentuk dan menumpuk.
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Perpindahan fasa <em>per sel</em></dt>
-                    <dd>
-                      Tekanan sel turun melewati Pb: sel jadi saturated. Tekanan naik sampai S<sub>g</sub> habis: gas larut lagi,
-                      sel kembali undersaturated. Satu reservoir bisa campuran.
                     </dd>
                   </div>
                 </dl>
               </div>
             </div>
-            <p className="pvt-note">
-              Satu-satunya sumber Pb: mesin, garis Pb pada grafik, dan titik awal tabel undersaturated mengambil nilai ini.
-              {pbOut ? <b className="tb-bad"> Pb di luar rentang tabel saturated ({fmtNum(pvtLo)} sampai {fmtNum(pvtHi)} psia), nilai di Pb diambil dari ujung tabel.</b> : null}
-            </p>
+            {pbOut ? (
+              <p className="pvt-note">
+                <b className="tb-bad">Pb di luar rentang tabel saturated ({fmtNum(pvtLo)} sampai {fmtNum(pvtHi)} psia), nilai di Pb diambil dari ujung tabel.</b>
+              </p>
+            ) : null}
 
             {dataTabs}
             {dataTab === "chart" ? (
@@ -403,6 +467,7 @@ export default function SettingsToolbar({
             <>
             <div className="pvt-title">Saturated</div>
             <EditableTable
+              renderInfo={I}
               cols={satCols}
               rows={params.pvt}
               onChange={setPvt}
@@ -411,10 +476,6 @@ export default function SettingsToolbar({
               isDefault={sameRows(params.pvt, PVT_SAT)}
               issues={pvtErr}
             />
-            <p className="pvt-note">
-              Default: sheet PVT <i>ressim_NewClass.xlsm</i>. Tabel ini yang dipakai mesin saat Run; Bg rb/scf = Bg rcf/scf ÷ {ALPHA_C}
-              (kolom turunan, tidak diedit). Rsw tidak dipakai mesin. Rso harus naik tegas terhadap p. {pvtRange}
-            </p>
 
             <div className="pvt-title">Undersaturated</div>
             <div className="table-wrap pvt-wrap">
@@ -425,6 +486,7 @@ export default function SettingsToolbar({
                       <th key={c.key}>
                         {c.label}
                         <em>{c.unit}</em>
+                        {I(c.info)}
                       </th>
                     ))}
                   </tr>
@@ -440,23 +502,20 @@ export default function SettingsToolbar({
                 </tbody>
               </table>
             </div>
-            <p className="pvt-note">
-              Dihitung dari tabel saturated di atas pada Pb = {fmtNum(params.pb)} psia, bukan data xlsm, dan dipakai mesin dengan rumus yang sama.
-              Bo = Bo(Pb)·exp[−c<sub>o</sub>(p−Pb)] dengan c<sub>o</sub> = {fmtNum(REF.COREF)} 1/psi, Bw = Bw(Pb)·exp[−c<sub>w</sub>(p−Pb)] dengan
-              c<sub>w</sub> = {fmtNum(REF.CWREF)} 1/psi, R<sub>so</sub> dan μ<sub>o</sub> tetap di nilai Pb (xlsm tidak punya data viskositas
-              undersaturated). Sel yang gasnya larut kembali memakai Pb sel = tekanan saat gas habis, bukan Pb di atas.
-            </p>
 
             <div className="pvt-title">Konstanta referensi</div>
-            <ConstGrid
+            <ConstEditGrid
               items={[
-                { sym: "c_o", name: "Kompresibilitas oil (COREF)", val: fmtNum(REF.COREF), unit: "1/psi" },
-                { sym: "c_w", name: "Kompresibilitas air (CWREF)", val: fmtNum(REF.CWREF), unit: "1/psi" },
-                { sym: "c_g", name: "Kompresibilitas gas (CGREF)", val: fmtNum(REF.CGREF), unit: "1/psi" },
-                { sym: "ρ_o", name: "Densitas oil", val: fmtNum(REF.DENOIL), unit: "lb/ft³" },
-                { sym: "ρ_w", name: "Densitas air", val: fmtNum(REF.DENWAT), unit: "lb/ft³" },
-                { sym: "ρ_g", name: "Densitas gas", val: fmtNum(REF.DENGAS), unit: "lb/ft³" },
+                { sym: "c_o", name: "Kompresibilitas oil", tip: "COREF, dipakai mesin untuk Bo di atas Pb", key: "coPsiInv", info: "co", step: 1e-6, unit: "1/psi" },
+                { sym: "c_w", name: "Kompresibilitas air", tip: "CWREF, dipakai mesin untuk Bw di atas Pb", key: "cwPsiInv", info: "cw", step: 1e-6, unit: "1/psi" },
+                { sym: "c_g", name: "Kompresibilitas gas", tip: "CGREF, belum dipakai mesin", key: "cgPsiInv", info: "cg", step: 1e-4, unit: "1/psi", unused: true },
+                { sym: "ρ_o", name: "Densitas oil", tip: "belum dipakai mesin", key: "denOilLbFt3", info: "rho", step: 1, unit: "lb/ft³", unused: true },
+                { sym: "ρ_w", name: "Densitas air", tip: "belum dipakai mesin", key: "denWatLbFt3", info: "rho", step: 1, unit: "lb/ft³", unused: true },
+                { sym: "ρ_g", name: "Densitas gas", tip: "belum dipakai mesin", key: "denGasLbFt3", info: "rho", step: 0.01, unit: "lb/ft³", unused: true },
               ]}
+              params={params}
+              setParams={setParams}
+              I={I}
             />
             </>
             )}
@@ -467,30 +526,34 @@ export default function SettingsToolbar({
       case "sat":
         return <SaturationCharts result={result} params={runParams ?? params} />;
 
+      case "numeric":
+        return <NumericPage result={result} params={runParams ?? params} />;
+
+      case "theis":
+      case "thiem":
+        return <ValidationPage key={page} kind={page} locked={running} main={params} />;
+
       case "rock": {
         const setSwof = (rows: SwofRow[]) => setParams((p) => ({ ...p, swof: rows }));
         const setSgof = (rows: SgofRow[]) => setParams((p) => ({ ...p, sgof: rows }));
+        const SW_KEY: Partial<Record<keyof SwofRow, string>> = { krow: "krow", krw: "krw", pcow: "pc" };
+        const SG_KEY: Partial<Record<keyof SgofRow, string>> = { krog: "krog", krg: "krg", pcog: "pc" };
         const swCol = (label: string, key: keyof SwofRow): Col<SwofRow> => ({
-          label, get: (r) => r[key], set: (r, v) => ({ ...r, [key]: v }),
+          label, info: SW_KEY[key], get: (r) => r[key], set: (r, v) => ({ ...r, [key]: v }),
         });
         const sgCol = (label: string, key: keyof SgofRow): Col<SgofRow> => ({
-          label, get: (r) => r[key], set: (r, v) => ({ ...r, [key]: v }),
+          label, info: SG_KEY[key], get: (r) => r[key], set: (r, v) => ({ ...r, [key]: v }),
         });
         return (
           <>
-            {params.relpermMode === "corey" ? (
-              <p className="pvt-note pvt-warn">
-                Mode Kr saat ini <b>Corey</b>, jadi tabel di bawah tidak dipakai saat Run. Ganti ke <b>Kr XLSM</b> di
-                halaman hasil agar tabel ini berlaku.
-              </p>
-            ) : null}
             {dataTabs}
             {dataTab === "chart" ? (
-              <KrCharts swof={params.swof} sgof={params.sgof} />
+              <KrCharts swof={params.swof} sgof={params.sgof} mode={params.relpermMode} />
             ) : (
             <>
-            <div className="pvt-title">Oil-water</div>
+            <div className="pvt-title">Oil-water{I("krw")}</div>
             <EditableTable
+              renderInfo={I}
               cols={[swCol("Sw", "sw"), swCol("Krow", "krow"), swCol("Krw", "krw"), swCol("Pcow", "pcow")]}
               rows={params.swof}
               onChange={setSwof}
@@ -499,8 +562,9 @@ export default function SettingsToolbar({
               isDefault={sameRows(params.swof, SWOF)}
               issues={swofIssues(params.swof)}
             />
-            <div className="pvt-title">Gas-oil</div>
+            <div className="pvt-title">Gas-oil{I("krog")}</div>
             <EditableTable
+              renderInfo={I}
               cols={[sgCol("Sg", "sg"), sgCol("Krog", "krog"), sgCol("Krg", "krg"), sgCol("Pcog", "pcog")]}
               rows={params.sgof}
               onChange={setSgof}
@@ -510,23 +574,38 @@ export default function SettingsToolbar({
               issues={sgofIssues(params.sgof)}
             />
             <p className="pvt-note">
-              Default: sheet ROCK <i>ressim_NewClass.xlsm</i>. Kr tiga fasa memakai Stone II. Pcow dan Pcog tidak dipakai
+              Default: sheet ROCK <i>ressim_NewClass.xlsm</i>. Kr tiga fasa memakai Stone II{I("stone2")}{I("upwind")}. Pcow dan Pcog tidak dipakai
               mesin (tekanan kapiler diabaikan). Kolom Sw atau Sg harus naik tegas, Kr di antara 0 dan 1.
             </p>
 
             <div className="pvt-title">Konstanta referensi</div>
             <ConstGrid
               items={[
-                { sym: "c_r", name: "Kompresibilitas batuan (CROCK)", val: fmtNum(REF.CROCK), unit: "1/psi" },
-                { sym: "ZREF", name: "Kedalaman referensi", val: fmtNum(REF.ZREF) },
-                { sym: "PREF", name: "Tekanan referensi", val: fmtNum(REF.PREF) },
-                { sym: "φ", name: "Porositas ref. (input)", val: fmtNum(params.phiRef) },
-                { sym: "c_r", name: "Kompresibilitas batuan (input)", val: fmtNum(params.crPsiInv), unit: "1/psi" },
-                { sym: "k", name: "Permeabilitas (input)", val: fmtNum(params.kMd), unit: "mD" },
+                { sym: "c_r", name: "Kompresibilitas batuan (CROCK)", val: fmtNum(REF.CROCK), unit: "1/psi", info: "cr" },
+                { sym: "ZREF", name: "Kedalaman referensi", val: fmtNum(REF.ZREF), info: "zref" },
+                { sym: "PREF", name: "Tekanan referensi", val: fmtNum(REF.PREF), info: "pref" },
+                { sym: "φ", name: "Porositas ref. (input)", val: fmtNum(params.phiRef), info: "phi" },
+                { sym: "c_r", name: "Kompresibilitas batuan (input)", val: fmtNum(params.crPsiInv), unit: "1/psi", info: "cr" },
+                { sym: "k", name: "Permeabilitas (input)", val: fmtNum(params.kMd), unit: "mD", info: "k" },
               ]}
+              I={I}
             />
             </>
             )}
+            <div className="kr-mode">
+              <span className="kr-mode-t">Mode Kr{I("mode")}</span>
+              <div className="prop-switch kr-switch" role="tablist" aria-label="Mode permeabilitas relatif">
+                <button type="button" role="tab" aria-selected={params.relpermMode === "base"} className={params.relpermMode === "base" ? "active" : ""}
+                  onClick={() => setParams((p) => ({ ...p, relpermMode: "base" }))}>Dataset 1</button>
+                <button type="button" role="tab" aria-selected={params.relpermMode === "corey"} className={params.relpermMode === "corey" ? "active" : ""}
+                  onClick={() => setParams((p) => ({ ...p, relpermMode: "corey" }))}>Dataset 2</button>
+              </div>
+              <span className="kr-mode-h">
+                {params.relpermMode === "corey"
+                  ? "Dataset 2: kurva dari rumus (Corey), tabel di atas tidak dipakai saat Run."
+                  : "Dataset 1: kurva dari tabel (XLSM) di atas, dipakai saat Run."}
+              </span>
+            </div>
           </>
         );
       }
@@ -563,10 +642,13 @@ export default function SettingsToolbar({
         <div className="tb-icons">
           {navBtn("result")}
           {navBtn("sat")}
+          {navBtn("numeric")}
           <div className="tb-sep" />
           {ORDER.map(navBtn)}
           <div className="tb-sep" />
           {DATA_ORDER.map(navBtn)}
+          <div className="tb-sep" />
+          {VALID_ORDER.map(navBtn)}
         </div>
 
         <div className="tb-bottom">
@@ -595,7 +677,9 @@ export default function SettingsToolbar({
               <span className="drawer-icon">{ICONS[page]}</span>
               <h1>{TITLES[page]}</h1>
             </header>
-            <div className="page-grid">{renderPanel()}</div>
+            <InfoProvider value={I}><div className="page-grid">{renderPanel()}</div></InfoProvider>
+            {host.mark}
+            {host.drawer}
           </div>
         </section>
       ) : null}

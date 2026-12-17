@@ -1,3 +1,4 @@
+import type React from "react";
 import { useEffect, useState } from "react";
 import { fmtNum } from "../pvtData";
 import { Sym } from "./FormKit";
@@ -5,6 +6,8 @@ import { Sym } from "./FormKit";
 export interface Col<T> {
   label: string;
   unit?: string;
+  /** kunci penjelasan (tombol "i" di judul kolom) */
+  info?: string;
   get: (row: T) => number;
   /** Tanpa `set`, kolom hanya-baca (nilai turunan). */
   set?: (row: T, v: number) => T;
@@ -60,6 +63,7 @@ export default function EditableTable<T>({
   isDefault,
   minRows = 2,
   issues = [],
+  renderInfo,
 }: {
   cols: Col<T>[];
   rows: T[];
@@ -69,6 +73,8 @@ export default function EditableTable<T>({
   isDefault: boolean;
   minRows?: number;
   issues?: string[];
+  /** membuat tombol "i" untuk kunci penjelasan sebuah kolom */
+  renderInfo?: (key: string) => React.ReactNode;
 }) {
   return (
     <div className="pvt-edit">
@@ -80,6 +86,7 @@ export default function EditableTable<T>({
                 <th key={i}>
                   <Sym>{c.label}</Sym>
                   {c.unit ? <em>{c.unit}</em> : null}
+                  {c.info && renderInfo ? renderInfo(c.info) : null}
                 </th>
               ))}
               <th className="pvt-act" />

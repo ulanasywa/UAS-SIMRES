@@ -170,7 +170,7 @@ export default function PoreIllustration({ sw0, sg0 }: { sw0: number; sg0: numbe
   const rows = [
     { c: WATER, sym: "S_w0", name: "Saturasi air", desc: "Menempel di dinding butir dan mengisi celah sempit.", v: sw0 },
     { c: OIL, sym: "S_o0", name: "Saturasi oil", desc: "Mengisi sisa pori, di antara air dan gas.", v: so0 },
-    { c: GAS, sym: "S_g0", name: "Saturasi gas", desc: "Gelembung gas bebas di pusat pori, jauh dari dinding.", v: sg0 },
+    { c: GAS, sym: "S_g0", name: "Saturasi gas", desc: "Gelembung free gas di pusat pori, jauh dari dinding.", v: sg0 },
   ];
   const segLabel = (v: number) => (v >= 0.07 ? pct(v) : "");
 

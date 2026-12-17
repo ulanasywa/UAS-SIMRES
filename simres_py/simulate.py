@@ -1,10 +1,11 @@
-"""Simulasi penuh: validasi input, loop waktu adaptif, neraca massa, dan ringkasan.
+"""Simulasi penuh: validasi input, loop waktu adaptif, Material Balance, dan ringkasan.
 
 Padanan `simulate`, `make_hist`, `make_summary`, dan `build_jacobian_view` di sim.rs.
 """
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Optional
 
 import numpy as np
@@ -15,6 +16,9 @@ from .params import HistRow, JacobianOut, SimError, SimParams, SimResult, StepRo
 from .tables import Tables
 
 _WELL_TYPES = ("oil_producer", "water_injector", "gas_injector")
+CELL_LOG_MAX_CELLS = 900  # catat residual per sel untuk grid sampai 30 x 30 (25 x 25 = 625 sel)
+WORST_LOG_BUDGET = 400_000  # anggaran bilangan untuk catatan sel terbesar (grid yang melewati batas di atas)
+CELL_LOG_BUDGET = 1_200_000  # total bilangan yang dicatat sepanjang run (4 angka signifikan, sekitar 10 MB JSON)
 
 
 def _validate(cfg: SimParams, tables: Tables) -> None:
@@ -120,11 +124,9 @@ def _make_summary(history: list[HistRow], steps: list[StepRow], pv0: float,
 
 
 def _build_jacobian_view(model: Model, x: np.ndarray, sat: np.ndarray, dt: float) -> Optional[JacobianOut]:
-    """Jacobian penuh untuk heatmap UI; dilewati bila lebih dari 300 unknown."""
+    """Jacobian untuk heatmap UI, dikirim sebagai entri tak nol (sparse) agar grid 25 x 25 tetap ringan."""
     nb = model.grid.n
     dim = 3 * nb
-    if dim > 300:
-        return None
     an = model.inventory(x, sat)
     dtj = max(dt, 1.0e-6)
     r = model.residual(x, sat, an, dtj)
@@ -146,14 +148,33 @@ def _build_jacobian_view(model: Model, x: np.ndarray, sat: np.ndarray, dt: float
     norm = max(float(np.sqrt((v * v).sum())), 1.0e-300)
     asym = float(np.sqrt(((v - v.T) ** 2).sum()))
     ref = float(np.sqrt(((v - v[np.ix_(perm, perm)]) ** 2).sum()))
+    ri, ci = np.nonzero(np.abs(v) > 1.0e-30)
     return JacobianOut(
         n=dim, bandwidth=3 * nx + 2, nnz=nnz, max_abs=max_abs,
-        eta_t=asym / norm, eta_p=ref / norm, values=v.ravel().tolist(),
+        eta_t=asym / norm, eta_p=ref / norm,
+        rows=ri.tolist(), cols=ci.tolist(), vals=v[ri, ci].tolist(),
     )
 
 
-def simulate(cfg: SimParams) -> SimResult:
-    """Jalankan simulasi. Melempar `SimError` untuk input tidak valid (padanan Err di Rust)."""
+def _profile(steps: list[StepRow], extra: dict[str, float], total_ms: float) -> dict[str, float]:
+    """Jumlah waktu per tahap seluruh run (ms). `other` = sisa (inisialisasi, membangun tampilan Jacobian, dan lain-lain)."""
+    keys = ("residual", "jacobian", "factor", "solve", "check", "update", "log")
+    prof = {k: round(sum(s.timing.get(k, 0.0) for s in steps), 3) for k in keys}
+    prof["newton"] = round(sum(s.timing.get("total", 0.0) for s in steps), 3)
+    prof.update({k: round(v * 1000.0, 3) for k, v in extra.items()})
+    used = prof["newton"] + prof.get("record", 0.0) + prof.get("progress", 0.0)
+    prof["other"] = round(max(0.0, total_ms - used), 3)
+    prof["total"] = round(total_ms, 3)
+    return prof
+
+
+def simulate(cfg: SimParams, progress: Callable[[dict], None] | None = None) -> SimResult:
+    """Jalankan simulasi. Melempar `SimError` untuk input tidak valid (padanan Err di Rust).
+
+    `progress` (opsional) dipanggil sekali per percobaan langkah waktu, diterima maupun ditolak, dengan dict
+    {step, t, dt, tEnd, accepted, nAccepted, nRejected, iter, eta (galat residual tiap iterasi Newton),
+    reason, pAvg, nUndersat, p (tekanan tiap blok)}. Dipakai app desktop untuk menampilkan jalannya iterasi; tidak mengubah hasil.
+    """
     start = time.perf_counter()
     elapsed = lambda: int((time.perf_counter() - start) * 1000)  # noqa: E731
 
@@ -185,15 +206,40 @@ def simulate(cfg: SimParams) -> SimResult:
 
     stop_msg = ""
     step_no = 0
+    # residual per sel dan fasa dicatat selama anggaran bilangan masih ada (grid kecil, hasil tidak membengkak)
+    cell_budget = CELL_LOG_BUDGET if n <= CELL_LOG_MAX_CELLS else 0
+    worst_budget = WORST_LOG_BUDGET
+    n_acc = n_rej = 0
+    t_record = t_progress = 0.0  # detik: mencatat hasil per step, dan memanggil callback progres
     while t < cfg.t_end_day - 1e-12:
         step_no += 1
         dt = min(dt, cfg.t_end_day - t)
-        out = newton_step(model, x, sat, dt)
+        # grid kecil: semua sel; kalau anggaran itu tidak berlaku atau habis: hanya sel terbesar, selama anggaran ada
+        out = newton_step(model, x, sat, dt, record_cells=cell_budget > 0, record_worst=cell_budget <= 0 and worst_budget > 0)
+        if cell_budget > 0:
+            cell_budget -= 3 * n * len(out.logs)
+        elif worst_budget > 0:
+            worst_budget -= sum(4 * len(lg.worst or []) for lg in out.logs)
+
+        if progress is not None:
+            t_pg = time.perf_counter()
+            ok = out.success
+            xs, ss = (out.x, out.sat) if ok else (x, sat)
+            progress({
+                "step": step_no, "t": t + (dt if ok else 0.0), "dt": dt, "tEnd": cfg.t_end_day, "accepted": ok,
+                "nAccepted": n_acc + (1 if ok else 0), "nRejected": n_rej + (0 if ok else 1),
+                "iter": out.n_iter, "eta": [float(lg.eta_r) for lg in out.logs], "reason": out.reason,
+                "pAvg": float(xs[0::3].mean()), "nUndersat": int((~ss).sum()),
+                # tekanan tiap blok (psia, 3 desimal) agar tampilan bisa menggambar medan tekanan selama run
+                "p": [round(float(v), 3) for v in xs[0::3]],
+            })
+            t_progress += time.perf_counter() - t_pg
 
         if not out.success:
+            n_rej += 1
             steps.append(StepRow(step=step_no, t_day=t, dt_day=dt, accepted=False,
                                  newton_iter=out.n_iter, eta_r=out.eta, reason=out.reason,
-                                 linear_iter=out.lin_iter, iters=out.logs))
+                                 linear_iter=out.lin_iter, timing=out.timing, iters=out.logs))
             dt *= cfg.f_cut
             if dt < cfg.dt_min_day:
                 message = f"Gagal pada t = {t:.4f} hari: dt < dt_min ({out.reason})"
@@ -213,9 +259,12 @@ def simulate(cfg: SimParams) -> SimResult:
                     nx=cfg.nx, ny=cfg.ny, times=times, p=snaps_p, sw=snaps_sw, sg=snaps_sg,
                     history=history, steps=steps, summary=summary, jacobian=None,
                     message=message, converged=False, elapsed_ms=elapsed(),
+                    profile=_profile(steps, {"record": t_record, "progress": t_progress}, (time.perf_counter() - start) * 1000.0),
                 )
             continue
 
+        t_rec0 = time.perf_counter()
+        n_acc += 1
         x, sat = out.x, out.sat
         t += dt
         p_now, sw_now, sg_now = x[0::3].copy(), x[1::3].copy(), model.sg_of(x, sat)
@@ -226,7 +275,7 @@ def simulate(cfg: SimParams) -> SimResult:
         cum_g += qg * dt
         ao, aw, ag = model.inventory(x, sat)
         n_o, n_w, n_g = _seq_sum(ao), _seq_sum(aw), _seq_sum(ag)
-        # galat neraca massa: inventaris sekarang vs awal + kumulatif sumur
+        # galat Material Balance: inventaris sekarang vs awal + kumulatif sumur
         e_o = 100.0 * abs(n_o - n0_o - cum_o) / max(abs(n0_o), abs(cum_o), 1.0)
         e_w = 100.0 * abs(n_w - n0_w - cum_w) / max(abs(n0_w), abs(cum_w), 1.0)
         e_g = 100.0 * abs(n_g - n0_g - cum_g) / max(abs(n0_g), abs(cum_g), 1.0)
@@ -242,7 +291,8 @@ def simulate(cfg: SimParams) -> SimResult:
         history.append(h)
         steps.append(StepRow(step=step_no, t_day=t, dt_day=dt, accepted=True,
                              newton_iter=out.n_iter, eta_r=out.eta, reason=out.reason,
-                             linear_iter=out.lin_iter, iters=out.logs))
+                             linear_iter=out.lin_iter, timing=out.timing, iters=out.logs))
+        t_record += time.perf_counter() - t_rec0
 
         # sel penuh air (So = 0): persamaan oil sel itu tidak punya turunan lagi, Jacobian singular.
         # Terjadi bila air tidak bisa keluar dari sel, mis. tabel Kr dengan Krw = 0 sampai Sw hampir 1.
@@ -269,4 +319,5 @@ def simulate(cfg: SimParams) -> SimResult:
         nx=cfg.nx, ny=cfg.ny, times=times, p=snaps_p, sw=snaps_sw, sg=snaps_sg,
         history=history, steps=steps, summary=summary, jacobian=jac,
         message=message, converged=converged, elapsed_ms=elapsed(),
+        profile=_profile(steps, {"record": t_record, "progress": t_progress}, (time.perf_counter() - start) * 1000.0),
     )

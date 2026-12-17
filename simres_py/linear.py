@@ -1,8 +1,8 @@
-"""Solver linear iteratif untuk Jacobian pita: GMRES(restart) dan BiCGSTAB, preconditioner ILU(0) blok 3x3.
+"""Solver linear iteratif untuk Jacobian banded: GMRES(restart) dan BiCGSTAB, preconditioner ILU(0) blok 3x3.
 
 Dipakai `newton_step` bila `cfg.linear_solver` bukan "direct". Preconditioner dipasang di sisi
 kanan, jadi residual yang diuji terhadap toleransi adalah residual sebenarnya ||b - A x|| / ||b||.
-Solver langsung (LU pita) tetap di `band.py`.
+Solver langsung (banded LU) tetap di `band.py`.
 """
 from __future__ import annotations
 
@@ -189,7 +189,7 @@ def bicgstab(a: BandMatrix, b: np.ndarray, pre: BlockILU, tol: float, max_iter: 
 
 
 def solve_iterative(a: BandMatrix, b: np.ndarray, method: str, tol: float, max_iter: int, restart: int) -> LinearResult:
-    """Selesaikan A x = b secara iteratif. `a` adalah matriks pita yang BELUM difaktorkan."""
+    """Selesaikan A x = b secara iteratif. `a` adalah banded matrix yang BELUM difaktorkan."""
     pre = ilu0(a)
     if pre is None:
         return LinearResult(np.zeros(len(b)), False, 0, float("inf"))

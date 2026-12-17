@@ -87,7 +87,7 @@ drawdown hanya 50 psi. Turunkan BHP untuk laju yang lebih besar.
 | Bagian | Isi |
 |---|---|
 | Panel model | Grid 5 × 5 atau 25 × 25, nama/tipe/posisi/laju sumur, tekanan awal, waktu simulasi |
-| Statistik | p blok sumur, p rata-rata, Np oil, Np gas, iterasi Newton, galat neraca massa |
+| Statistik | p blok sumur, p rata-rata, Np oil, Np gas, iterasi Newton, galat Material Balance |
 | Peta & profil | Peta tekanan dan saturasi, slider waktu, profil tekanan baris sumur |
 | Produksi | Tekanan blok sumur dan rata-rata, produksi kumulatif oil dan gas |
 | Numerik | Δt adaptif, residual ternormalisasi, tabel step |
@@ -124,8 +124,8 @@ Mesin hitung: paket Python `../simres_py`, dipanggil dari `src-tauri/src/pyengin
 - Jacobian numerik dengan **pewarnaan graf 27 warna**. Dua unknown dengan warna sama
   tidak pernah memengaruhi residual blok yang sama, sehingga satu evaluasi residual
   menghasilkan turunan untuk banyak kolom sekaligus (bukan 3N evaluasi).
-- Solver LU pita dengan lebar $m = 3N_x + 2$, jadi biayanya $O(nm^2)$ bukan $O(n^3)$.
-- Kontrol time step adaptif, line search, dan neraca massa per step.
+- Solver banded LU dengan bandwidth $m = 3N_x + 2$, jadi biayanya $O(nm^2)$ bukan $O(n^3)$.
+- Kontrol time step adaptif, line search, dan Material Balance per step.
 
 ### Hasil validasi
 
@@ -134,7 +134,7 @@ Mesin hitung: paket Python `../simres_py`, dipanggil dari `src-tauri/src/pyengin
 | 5 × 5, 180 hari | p sumur 2867,744 psia, Np 18.000 STB | sama | 0,03 s |
 | 25 × 25, 180 hari | p sumur 2986,283 psia, 44 step | sama | 3,2 s |
 
-Galat neraca massa di bawah $5 \times 10^{-10}$ % dan residual ternormalisasi di bawah
+Galat Material Balance di bawah $5 \times 10^{-10}$ % dan residual ternormalisasi di bawah
 $2{,}3 \times 10^{-11}$.
 
 ## 4. Struktur folder

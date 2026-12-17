@@ -9,6 +9,10 @@ import {
 } from "recharts";
 import ZoomChart from "./ZoomChart";
 import { Sym } from "./FormKit";
+import { Ib } from "./InfoHost";
+
+/** judul grafik -> kunci penjelasan (tombol "i") di halaman PVT dan Rock */
+const CHART_INFO: Record<string, string> = { Bo: "bo", "μo": "muo", Rso: "rso", Bg: "bg", "μg": "mug", Bw: "bw", "μw": "muw", "Kr oil-water": "krw", "Kr gas-oil": "krg" };
 import { fmtNum, type PvtRow, type SgofRow, type SwofRow, type UnderRow } from "../pvtData";
 
 // Seri kategorikal berurutan tetap (slot 1, 2, 3 palet dataviz yang sudah divalidasi).
@@ -131,7 +135,7 @@ function Mini({
   return (
     <div className="prop-chart">
       <div className="prop-head">
-        <h3>{title}</h3>
+        <h3>{title}{CHART_INFO[title] ? <Ib k={CHART_INFO[title]} /> : null}</h3>
         {unit ? <span><Sym>{unit}</Sym></span> : null}
       </div>
       {series.length > 1 ? <LegendRow series={series} /> : null}
@@ -246,18 +250,43 @@ export function PvtCharts({ rows, under, pb }: { rows: PvtRow[]; under: UnderRow
   );
 }
 
-export function KrCharts({ swof, sgof }: { swof: SwofRow[]; sgof: SgofRow[] }) {
+/** Parameter Corey yang dipakai mesin (simres_py/model.py COREY); mesin tidak membacanya dari UI. */
+export const COREY = { swc: 0.2, sorw: 0.2, sorg: 0.1, sgc: 0.05, krw0: 0.5, kro0: 1.0, krg0: 0.8, nw: 2, no: 2, ng: 2, nog: 2 };
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Kurva Corey (krw, krow terhadap Sw; krg, krog terhadap Sg) dengan rumus yang sama dengan mesin. */
+function coreyCurves(n = 101) {
+  const c = COREY;
+  const xs = Array.from({ length: n }, (_, k) => k / (n - 1));
+  return {
+    ow: xs.map((x) => ({
+      x,
+      krw: c.krw0 * clamp01((x - c.swc) / (1 - c.swc - c.sorw)) ** c.nw,
+      krow: c.kro0 * clamp01((1 - x - c.sorw) / (1 - c.swc - c.sorw)) ** c.no,
+    })),
+    go: xs.map((x) => ({
+      x,
+      krg: c.krg0 * clamp01((x - c.sgc) / (1 - c.swc - c.sorg - c.sgc)) ** c.ng,
+      krog: c.kro0 * clamp01((1 - x - c.swc - c.sorg) / (1 - c.swc - c.sorg)) ** c.nog,
+    })),
+  };
+}
+
+export function KrCharts({ swof, sgof, mode = "base" }: { swof: SwofRow[]; sgof: SgofRow[]; mode?: "base" | "corey" }) {
+  const corey = mode === "corey";
+  const cur = corey ? coreyCurves() : null;
   return (
     <div className="prop-charts prop-charts-2">
       <Mini
         title="Kr oil-water"
-        unit="vs Sw"
+        unit={corey ? "vs Sw · Dataset 2" : "vs Sw"}
         xLabel="Sw"
         yLabel="Kr"
         xDomain={[0, 1]}
         yDomain={[0, 1]}
         height={250}
-        data={swof.map((r) => ({ x: r.sw, krw: r.krw, krow: r.krow }))}
+        data={cur ? cur.ow : swof.map((r) => ({ x: r.sw, krw: r.krw, krow: r.krow }))}
         series={[
           { key: "krw", name: "Krw (air)", color: WATER },
           { key: "krow", name: "Krow (oil)", color: OIL, dash: "5 4" },
@@ -265,13 +294,13 @@ export function KrCharts({ swof, sgof }: { swof: SwofRow[]; sgof: SgofRow[] }) {
       />
       <Mini
         title="Kr gas-oil"
-        unit="vs Sg"
+        unit={corey ? "vs Sg · Dataset 2" : "vs Sg"}
         xLabel="Sg"
         yLabel="Kr"
         xDomain={[0, 1]}
         yDomain={[0, 1]}
         height={250}
-        data={sgof.map((r) => ({ x: r.sg, krg: r.krg, krog: r.krog }))}
+        data={cur ? cur.go : sgof.map((r) => ({ x: r.sg, krg: r.krg, krog: r.krog }))}
         series={[
           { key: "krg", name: "Krg (gas)", color: GAS },
           { key: "krog", name: "Krog (oil)", color: OIL, dash: "5 4" },

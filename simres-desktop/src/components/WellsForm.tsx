@@ -97,11 +97,11 @@ export default function WellsForm({
 
       {wells.some((w) => w.type === "water_injector") && params.relpermMode === "base" ? (
         <p className="gf-warn gf-note">
-          <b>Injektor air dengan Kr XLSM:</b> tabel XLSM punya K<sub>rw</sub> = 0 sampai S<sub>w</sub> = 0,9999, jadi air yang
-          diinjeksikan tertahan di sel injektor sampai penuh (S<sub>o</sub> = 0), lalu simulasi berhenti. Gunakan Kr Corey agar
+          <b>Injektor air dengan Dataset 1:</b> tabel XLSM punya K<sub>rw</sub> = 0 sampai S<sub>w</sub> = 0,9999, jadi air yang
+          diinjeksikan tertahan di sel injektor sampai penuh (S<sub>o</sub> = 0), lalu simulasi berhenti. Gunakan Dataset 2 agar
           air bisa menyebar.{" "}
           <button type="button" className="gf-link" onClick={() => setParams((p) => ({ ...p, relpermMode: "corey" }))}>
-            Pakai Kr Corey
+            Pakai Dataset 2
           </button>
         </p>
       ) : null}

@@ -9,6 +9,8 @@ export const PALETTES: Record<string, string[]> = {
   // gas: hijau tua kebiruan → hijau lembut → krem kehijauan
   sg: ["#12332b", "#1e6f55", "#49a878", "#a3d49a", "#eef5cf"],
   dso: ["#7f1d1d", "#ef4444", "#f59e0b", "#fde68a", "#f8fafc"],
+  // tab Simetri: dasar abu sangat muda supaya sel terpilih dan pasangannya (merah lembut) menonjol
+  sym: ["#f3f4f7", "#e3e6ec"],
   dp: ["#f8fafc", "#fde68a", "#fb923c", "#ef4444", "#7f1d1d"],
 };
 

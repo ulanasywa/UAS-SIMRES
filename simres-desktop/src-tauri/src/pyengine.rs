@@ -1,12 +1,15 @@
 //! Jembatan ke simulator Python: menjalankan `python -m simres_py --stdio`, mengirim parameter (JSON) lewat stdin
 //! dan membaca hasil (JSON) dari stdout. Semua perhitungan dilakukan oleh paket `simres_py`.
+//! Progres per time step ditulis Python ke stderr (baris berawalan `PROGRESS_TAG`) dan diteruskan ke tampilan
+//! sebagai event Tauri `sim-progress` selama run berjalan.
 
 use serde_json::Value;
-use std::io::{ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use tauri::{AppHandle, Emitter};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -14,9 +17,14 @@ use std::os::windows::process::CommandExt;
 /// Pesan error yang dikembalikan `simulate` bila run dibatalkan (dicocokkan persis oleh UI).
 pub const CANCEL_MSG: &str = "dibatalkan";
 
+/// Awalan baris progres di stderr Python (sama dengan PROGRESS_TAG di simres_py/__main__.py).
+const PROGRESS_TAG: &str = "@@SIMRES_PROGRESS ";
+
 /// PID proses Python yang sedang menghitung (None bila tidak ada run). Dipakai `cancel` untuk mematikannya.
 static CURRENT_PID: Mutex<Option<u32>> = Mutex::new(None);
 static CANCELLED: AtomicBool = AtomicBool::new(false);
+/// Nomor run, naik tiap `simulate`; ikut dikirim pada event progres supaya tampilan mengabaikan event run yang lebih lama.
+static RUN_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn kill_tree(pid: u32) {
     #[cfg(windows)]
@@ -68,6 +76,11 @@ fn find_module_dir() -> Option<PathBuf> {
     cands.into_iter().find(|p| has_pkg(p))
 }
 
+/// Folder proyek (yang memuat `simres_py`), dipakai untuk membuka file sumber dari panel penjelasan.
+pub fn project_root() -> Option<PathBuf> {
+    find_module_dir()
+}
+
 /// Urutan interpreter yang dicoba: env `SIMRES_PYTHON`, lalu `python`, `python3`, dan peluncur Windows `py -3`.
 fn python_candidates() -> Vec<(String, Vec<&'static str>)> {
     let mut v: Vec<(String, Vec<&'static str>)> = Vec::new();
@@ -80,19 +93,20 @@ fn python_candidates() -> Vec<(String, Vec<&'static str>)> {
     v
 }
 
-pub fn simulate(params: Value) -> Result<Value, String> {
+pub fn simulate(app: &AppHandle, params: Value) -> Result<Value, String> {
     let dir = find_module_dir().ok_or_else(|| {
         "Folder paket Python `simres_py` tidak ditemukan. Letakkan di folder proyek, atau set env SIMRES_PY_DIR ke folder yang memuatnya."
             .to_string()
     })?;
     let payload = serde_json::to_vec(&params).map_err(|e| format!("gagal menyiapkan parameter: {e}"))?;
     CANCELLED.store(false, Ordering::SeqCst);
+    let run_id = RUN_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
 
     let mut last_err = String::from("Python tidak ditemukan");
     for (exe, pre) in python_candidates() {
         let mut cmd = Command::new(&exe);
         cmd.args(&pre)
-            .args(["-X", "utf8", "-m", "simres_py", "--stdio"])
+            .args(["-X", "utf8", "-m", "simres_py", "--stdio", "--progress"])
             .current_dir(&dir)
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::piped())
@@ -122,20 +136,50 @@ pub fn simulate(params: Value) -> Result<Value, String> {
                 return Err(format!("gagal mengirim parameter ke Python: {e}"));
             }
         } // stdin ditutup di sini sehingga Python membaca sampai EOF
-        let out = child.wait_with_output();
+        // stderr dibaca di thread sendiri: baris progres diteruskan sebagai event, sisanya dikumpulkan untuk pesan error.
+        // stdout dibaca di thread ini sampai Python selesai (hasil JSON bisa beberapa MB).
+        let child_stdout = child.stdout.take();
+        let child_stderr = child.stderr.take();
+        let app_ev = app.clone();
+        let err_thread = std::thread::spawn(move || {
+            let mut rest = String::new();
+            if let Some(e) = child_stderr {
+                for line in BufReader::new(e).lines() {
+                    let Ok(line) = line else { break };
+                    if let Some(js) = line.strip_prefix(PROGRESS_TAG) {
+                        if let Ok(mut v) = serde_json::from_str::<Value>(js) {
+                            if let Some(o) = v.as_object_mut() {
+                                o.insert("run".into(), Value::from(run_id));
+                            }
+                            let _ = app_ev.emit("sim-progress", v);
+                        }
+                    } else {
+                        rest.push_str(&line);
+                        rest.push('\n');
+                    }
+                }
+            }
+            rest
+        });
+        let mut stdout_buf: Vec<u8> = Vec::new();
+        if let Some(mut o) = child_stdout {
+            let _ = o.read_to_end(&mut stdout_buf);
+        }
+        let status = child.wait();
+        let stderr_text = err_thread.join().unwrap_or_default();
         *CURRENT_PID.lock().unwrap() = None;
         if CANCELLED.swap(false, Ordering::SeqCst) {
             return Err(CANCEL_MSG.to_string());
         }
-        let out = out.map_err(|e| format!("gagal menunggu Python: {e}"))?;
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let status = status.map_err(|e| format!("gagal menunggu Python: {e}"))?;
+        let stderr = stderr_text.trim().to_string();
 
-        if out.status.success() {
-            return serde_json::from_slice::<Value>(&out.stdout)
+        if status.success() {
+            return serde_json::from_slice::<Value>(&stdout_buf)
                 .map_err(|e| format!("keluaran Python bukan JSON yang valid: {e}"));
         }
         // Stub Microsoft Store (`python` tanpa instalasi) keluar dengan pesan ini; coba kandidat berikutnya.
-        if stderr.contains("Python was not found") || stderr.contains("was not found") && out.stdout.is_empty() && exe != "py" {
+        if stderr.contains("Python was not found") || stderr.contains("was not found") && stdout_buf.is_empty() && exe != "py" {
             last_err = format!("`{exe}` hanya stub, Python belum terpasang");
             continue;
         }
@@ -145,7 +189,7 @@ pub fn simulate(params: Value) -> Result<Value, String> {
             ));
         }
         return Err(if stderr.is_empty() {
-            format!("Python keluar dengan kode {}", out.status.code().unwrap_or(-1))
+            format!("Python keluar dengan kode {}", status.code().unwrap_or(-1))
         } else {
             stderr
         });

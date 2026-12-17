@@ -193,12 +193,8 @@ class Model:
         return ao, aw, ag
 
     def initial_undersat(self) -> bool:
-        """p0 > Pb dan Sg0 = 0: tidak ada gas bebas, semua sel mulai undersaturated.
-
-        Sg0 > 0 berarti gas bebas memang ada, jadi oil sudah jenuh dan sel mulai saturated
-        dengan Sg0 apa adanya, walaupun p0 di atas Pb.
-        """
-        return self.cfg.p0_psia > self.cfg.pb_psia and self.cfg.sg0 <= 0.0
+        """p0 > Pb: oil belum jenuh gas, semua sel mulai undersaturated dan Sg0 diabaikan. p0 <= Pb: saturated dengan Sg0."""
+        return self.cfg.p0_psia > self.cfg.pb_psia
 
     def initial_state(self) -> tuple[np.ndarray, np.ndarray]:
         n = self.grid.n
@@ -319,6 +315,14 @@ class Model:
             np.abs(r[0::3]) * f.bo, np.abs(r[1::3]) * f.bw, np.abs(r[2::3]) * f.bg,
         ])
         return float(np.max(e * dt / vp)) if len(e) else 0.0
+
+    def resid_cells(self, r: np.ndarray, x: np.ndarray, sat: np.ndarray, dt: float) -> np.ndarray:
+        """Residual tak berdimensi dt |R| B / Vp per sel dan fasa, bentuk (n, 3) = [oil, air, gas]. Maks seluruhnya = resid_error."""
+        p, _, _, f = self.fluid(x, sat)
+        vp = self.pv(p)
+        return np.stack([
+            np.abs(r[0::3]) * f.bo * dt / vp, np.abs(r[1::3]) * f.bw * dt / vp, np.abs(r[2::3]) * f.bg * dt / vp,
+        ], axis=1)
 
     # ------------------------------------------------------------------- Jacobian
     def jacobian(self, x: np.ndarray, sat: np.ndarray, an: Inventory, dt: float, r0: np.ndarray) -> BandMatrix:

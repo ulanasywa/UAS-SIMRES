@@ -1,6 +1,6 @@
 # simres_py
 
-Mesin hitung aplikasi desktop (black oil 3 fasa 2D, fully implicit, low order, Jacobian numerik berwarna, LU pita, Newton adaptif).
+Mesin hitung aplikasi desktop (black oil 3 fasa 2D, fully implicit, low order, Jacobian numerik berwarna, banded LU, Newton adaptif).
 Fisika dan workflow mengikuti notebook `Simulator_Reservoir_BlackOil_Mini` (bukan lagi port apa adanya dari `sim.rs`).
 Folder `simres2d/` (model Python asli, satu sumur) tidak diubah.
 
@@ -8,10 +8,10 @@ Folder `simres2d/` (model Python asli, satu sumur) tidak diubah.
 |---|---|
 | `tables.py` | konstanta PVT/Kr xlsm, `interp`, `Tables` + validasi tabel kustom |
 | `params.py` | `SimParams` (menerima JSON camelCase dari UI), struct hasil |
-| `band.py` | `BandMatrix`: LU pita tanpa pivoting, equilibrasi baris |
+| `band.py` | `BandMatrix`: banded LU tanpa pivoting, equilibrasi baris |
 | `model.py` | `Grid`, `Model`: pv, relperm tabel/Corey, sumur rate/BHP, residual, Jacobian 27 warna |
 | `newton.py` | `newton_step`: Newton murni, MaxResidErr tak berdimensi, batas dp/dS per langkah waktu |
-| `simulate.py` | validasi, loop waktu adaptif, neraca massa, ringkasan, tampilan Jacobian |
+| `simulate.py` | validasi, loop waktu adaptif, Material Balance, ringkasan, tampilan Jacobian |
 
 ## Pakai
 

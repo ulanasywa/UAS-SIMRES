@@ -215,6 +215,8 @@ export function InfoDrawer({
   result = null,
   onClose,
   onGo,
+  liveText,
+  className,
 }: {
   entry: InfoEntry;
   entries: InfoEntry[];
@@ -222,6 +224,10 @@ export function InfoDrawer({
   result?: SimResult | null;
   onClose: () => void;
   onGo: (dir: 1 | -1) => void;
+  /** menggantikan `entry.live` (mis. nilai dari progres run yang sedang berjalan) */
+  liveText?: (entry: InfoEntry) => string | undefined;
+  /** kelas tambahan untuk panel, mis. "on-top" agar tampil di atas lapisan lain */
+  className?: string;
 }) {
   const [top, setTop] = useState(0);
   const idx = entries.findIndex((e) => e.key === entry.key);
@@ -241,10 +247,10 @@ export function InfoDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const live = entry.live?.(params, result);
+  const live = liveText ? liveText(entry) : entry.live?.(params, result);
 
   return createPortal(
-    <aside className="info-drawer" style={{ top }} role="complementary" aria-label={`Penjelasan ${entry.title}`}>
+    <aside className={"info-drawer" + (className ? ` ${className}` : "")} style={{ top }} role="complementary" aria-label={`Penjelasan ${entry.title}`}>
       <div className="info-head">
         <span className="info-sym">
           <Sym>{entry.symbol}</Sym>

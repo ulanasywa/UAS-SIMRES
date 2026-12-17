@@ -57,12 +57,20 @@ export interface SimParams {
   perturbDpMinPsia: number;
   perturbDs: number;
   tolLinear: number;
-  /** direct = LU pita; gmres / bicgstab = iteratif dengan preconditioner ILU(0) blok. */
+  /** direct = banded LU; gmres / bicgstab = iteratif dengan preconditioner ILU(0) blok. */
   linearSolver: "direct" | "gmres" | "bicgstab";
   linearMaxIter: number;
   linearRestart: number;
-  /** Bubble point (psia). Satu-satunya sumber Pb: dipakai mesin, grafik, dan tabel undersaturated. p0 > Pb dan sg0 = 0 berarti mulai undersaturated; sg0 > 0 selalu mulai saturated. */
+  /** Bubble point (psia). Satu-satunya sumber Pb: dipakai mesin, grafik, dan tabel undersaturated. p0 > Pb berarti mulai undersaturated (sg0 diabaikan); p0 ≤ Pb mulai saturated dengan sg0. */
   pb: number;
+  /** kompresibilitas oil dan air undersaturated (1/psi); dipakai mesin untuk Bo dan Bw di atas Pb */
+  coPsiInv: number;
+  cwPsiInv: number;
+  /** referensi saja, belum dipakai mesin */
+  cgPsiInv: number;
+  denOilLbFt3: number;
+  denWatLbFt3: number;
+  denGasLbFt3: number;
   /** Tabel yang dikirim ke mesin; default = data xlsm, bisa diganti dari UI. */
   pvt: PvtRow[];
   swof: SwofRow[];
@@ -87,7 +95,7 @@ export interface HistRow {
   eOPct: number;
   eWPct: number;
   eGPct: number;
-  /** Jumlah sel undersaturated (tanpa gas bebas) pada waktu ini. */
+  /** Jumlah sel undersaturated (tanpa free gas) pada waktu ini. */
   nUndersat?: number;
 }
 
@@ -100,6 +108,12 @@ export interface IterRow {
   /** max |alpha dp| (psi) dan max |alpha dS| pada iterasi ini. */
   maxDp: number;
   maxDs: number;
+  /** Residual tak berdimensi dt|R|B/Vp per sel, urut [oil, air, gas] tiap sel. Ada hanya untuk grid kecil. */
+  cells?: number[] | null;
+  /** Sel dengan residual terbesar: [indeks sel (dari 0), oil, air, gas], urut menurun. Dipakai untuk grid yang terlalu besar bagi `cells`. */
+  worst?: number[][] | null;
+  /** Jumlah sel yang residual maksimumnya masih di atas toleransi pada iterasi ini. */
+  nOver?: number;
 }
 
 export interface StepRow {
@@ -112,6 +126,8 @@ export interface StepRow {
   reason: string;
   /** Hanya ada pada hasil yang dijalankan dengan mesin terbaru. */
   iters?: IterRow[];
+  /** Waktu dinding per tahap selama step ini (ms): residual, jacobian, factor, solve, check, update, log, total. */
+  timing?: Record<string, number>;
 }
 
 export interface Summary {
@@ -143,7 +159,10 @@ export interface JacobianOut {
   maxAbs: number;
   etaT: number;
   etaP: number;
-  values: number[];
+  /** Entri tak nol (COO): baris, kolom, nilai. Grid 25 × 25 punya 1875 unknown, jadi bentuk padat tidak dikirim. */
+  rows: number[];
+  cols: number[];
+  vals: number[];
 }
 
 export interface SimResult {
@@ -160,6 +179,8 @@ export interface SimResult {
   message: string;
   converged: boolean;
   elapsedMs: number;
+  /** Total waktu (ms) per tahap seluruh run; kosong pada hasil dari mesin lama. */
+  profile?: Record<string, number>;
 }
 
 export const defaultParams: SimParams = {
@@ -212,7 +233,35 @@ export const defaultParams: SimParams = {
   linearMaxIter: 200,
   linearRestart: 30,
   pb: REF.PB,
+  coPsiInv: REF.COREF,
+  cwPsiInv: REF.CWREF,
+  cgPsiInv: REF.CGREF,
+  denOilLbFt3: REF.DENOIL,
+  denWatLbFt3: REF.DENWAT,
+  denGasLbFt3: REF.DENGAS,
   pvt: clonePvt(),
   swof: cloneSwof(),
   sgof: cloneSgof(),
 };
+
+/** Progres satu percobaan langkah waktu, dikirim mesin selama simulasi berjalan (event "sim-progress"). */
+export interface SimProgress {
+  step: number;
+  t: number;
+  dt: number;
+  tEnd: number;
+  accepted: boolean;
+  nAccepted: number;
+  nRejected: number;
+  /** jumlah iterasi Newton pada langkah ini */
+  iter: number;
+  /** galat residual tiap iterasi; indeks 0 = residual awal */
+  eta: number[];
+  reason: string;
+  pAvg: number;
+  nUndersat: number;
+  /** tekanan tiap blok (psia), urut i + nx·j; ada pada mesin terbaru */
+  p?: number[];
+  /** nomor run (naik tiap simulasi); event dari run yang lebih lama dari yang sudah terlihat diabaikan */
+  run?: number;
+}

@@ -1,3 +1,4 @@
+import { Ib } from "./InfoHost";
 import type { SimParams, SimResult } from "../types";
 import { Sym } from "./FormKit";
 import { LegendIcon } from "./LegendIcons";
@@ -50,6 +51,27 @@ export default function SaturationDiagnostic({
     { label: "Akhir", v: { So: avg(so1), Sw: avg(sw1), Sg: avg(sg1) } },
   ];
 
+  // tekanan: rata-rata awal dan akhir, rentang akhir, dan skala sumbu dari seluruh snapshot
+  const p0s = pick(result.p, 0);
+  const p1s = pick(result.p, nt - 1);
+  let pLo = Infinity;
+  let pHi = -Infinity;
+  for (const v of result.p) {
+    if (v < pLo) pLo = v;
+    if (v > pHi) pHi = v;
+  }
+  if (!(pHi > pLo)) pHi = pLo + 1;
+  const pa = avg(p0s);
+  const pb = avg(p1s);
+  const pd = pb - pa;
+  const pPct = pa !== 0 ? (100 * pd) / pa : 0;
+  const pMin = Math.min(...p1s);
+  const pMax = Math.max(...p1s);
+  const pos = (v: number) => `${(100 * (v - pLo)) / (pHi - pLo)}%`;
+  const pSign = Math.abs(pd) < 0.05 ? "" : pd > 0 ? "+" : "−";
+  const pArrow = Math.abs(pd) < 0.05 ? "→" : pd > 0 ? "▲" : "▼";
+  const pbIn = lastParams.pb >= pLo && lastParams.pb <= pHi;
+
   const rf = (100 * result.summary.finalNpOStb) / result.summary.oipStb;
   const inj = lastParams.wellType !== "oil_producer";
   const waterflood =
@@ -60,7 +82,7 @@ export default function SaturationDiagnostic({
   return (
     <div className="card">
       <div className="card-head">
-        <h3>Diagnostik saturasi</h3>
+        <h3>Diagnostik saturasi dan tekanan<Ib k="phase" /></h3>
         <span className="muted">
           t = {nf(result.times[nt - 1], 1)} hari · RF {nf(rf, 2)}% OIP
         </span>
@@ -95,6 +117,34 @@ export default function SaturationDiagnostic({
             </dl>
           </div>
         ))}
+        <div className="diag-card" style={{ ["--ph" as string]: "#6d4aff" }}>
+          <div className="diag-card-h">
+            <LegendIcon kind="pres" color="#6d4aff" />
+            <b>p</b>
+            <span>Tekanan</span>
+          </div>
+          <div className="diag-big">{nf(pb, 1)}</div>
+          <small className="diag-cap">rata-rata akhir · psia</small>
+          <div className="diag-delta">
+            <em className={pd > 0.05 ? "up" : pd < -0.05 ? "down" : ""}>
+              {pArrow} {pSign}{nf(Math.abs(pd), 1)} ({pSign}{nf(Math.abs(pPct), 2)}%)
+            </em>
+            <span>dari {nf(pa, 1)} di awal</span>
+          </div>
+          <div className="diag-range" aria-label={`Rentang akhir ${nf(pMin, 1)} sampai ${nf(pMax, 1)} psia`}>
+            <div className="diag-track">
+              <i className="band" style={{ left: pos(pMin), width: `max(4px, calc(${pos(pMax)} - ${pos(pMin)}))` }} />
+              {pbIn ? <i className="mark pbl" style={{ left: pos(lastParams.pb) }} title={`Pb ${nf(lastParams.pb, 1)} psia`} /> : null}
+              <i className="mark start" style={{ left: pos(pa) }} title={`Awal ${nf(pa, 1)}`} />
+              <i className="mark end" style={{ left: pos(pb) }} title={`Akhir ${nf(pb, 1)}`} />
+            </div>
+            <div className="diag-ticks"><span>{nf(pLo, 0)}</span>{pbIn ? <span className="pb-t" style={{ left: pos(lastParams.pb) }}>Pb {nf(lastParams.pb, 0)}</span> : null}<span>{nf(pHi, 0)}</span></div>
+          </div>
+          <dl className="diag-mm">
+            <div><dt>Minimum akhir</dt><dd>{nf(pMin, 1)}</dd></div>
+            <div><dt>Maksimum akhir</dt><dd>{nf(pMax, 1)}</dd></div>
+          </dl>
+        </div>
       </div>
 
       <div className="diag-comp">

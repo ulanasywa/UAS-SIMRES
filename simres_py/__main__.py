@@ -10,6 +10,7 @@ import argparse
 import csv
 import json
 import sys
+import time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -36,14 +37,40 @@ def _finite(o):
     return o
 
 
-def _stdio() -> int:
-    """Mode untuk app desktop: kontrak yang sama dengan perintah run_simulation di Tauri."""
+PROGRESS_TAG = "@@SIMRES_PROGRESS "
+PROGRESS_EVERY_S = 0.08  # paling sering 12 kali per detik; langkah di antaranya dilewati
+
+
+def _progress_writer():
+    """Callback progress: satu baris JSON berawalan PROGRESS_TAG ke stderr, dibatasi laju kirimnya."""
+    last = [0.0]
+
+    def emit(ev: dict) -> None:
+        now = time.perf_counter()
+        # langkah ditolak selalu dikirim (jarang, dan menarik); yang diterima dibatasi waktu
+        if ev.get("accepted") and now - last[0] < PROGRESS_EVERY_S:
+            return
+        last[0] = now
+        try:
+            sys.stderr.write(PROGRESS_TAG + json.dumps(_finite(ev), allow_nan=False) + "\n")
+            sys.stderr.flush()
+        except (OSError, ValueError):
+            pass  # progres hanya tambahan, jangan menggagalkan simulasi
+
+    return emit
+
+
+def _stdio(progress: bool = False) -> int:
+    """Mode untuk app desktop: kontrak yang sama dengan perintah run_simulation di Tauri.
+
+    Dengan `--progress`, jalannya iterasi dikirim ke stderr (lihat PROGRESS_TAG); tanpa itu stderr hanya berisi pesan galat.
+    """
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
     try:
         raw = json.loads(sys.stdin.read() or "{}")
         cfg = SimParams.from_dict(raw)
-        res = simulate(cfg)
+        res = simulate(cfg, _progress_writer() if progress else None)
     except SimError as e:
         print(str(e), file=sys.stderr)  # pesan input tidak valid, ditampilkan apa adanya oleh UI
         return 2
@@ -65,10 +92,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--set", dest="sets", action="append", default=[], metavar="KUNCI=NILAI", help="timpa satu parameter")
     ap.add_argument("--out", type=Path, help="folder keluaran: result.json, history.csv, state.npz")
     ap.add_argument("--stdio", action="store_true", help="baca JSON parameter dari stdin, tulis JSON hasil ke stdout (untuk app desktop)")
+    ap.add_argument("--progress", action="store_true", help="bersama --stdio: kirim progres tiap langkah waktu ke stderr")
     args = ap.parse_args(argv)
 
     if args.stdio:
-        return _stdio()
+        return _stdio(args.progress)
 
     raw: dict = json.loads(args.params.read_text(encoding="utf-8")) if args.params else {}
     for item in args.sets:
@@ -90,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
           f"Newton rata-rata {s.mean_newton_iter:.2f}, maks {s.max_newton_iter} | {res.elapsed_ms} ms")
     print(f"OIP {s.oip_stb:,.0f} STB | Np akhir {s.final_np_o_stb:,.1f} STB | "
           f"p sumur {s.final_p_well:.2f} psia | p rata-rata {s.final_p_avg:.2f} psia")
-    print(f"galat neraca massa maks: oil {s.max_e_o_pct:.2e} %, air {s.max_e_w_pct:.2e} %, gas {s.max_e_g_pct:.2e} %")
+    print(f"galat Material Balance maks: oil {s.max_e_o_pct:.2e} %, air {s.max_e_w_pct:.2e} %, gas {s.max_e_g_pct:.2e} %")
 
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)

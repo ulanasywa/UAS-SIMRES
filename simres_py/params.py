@@ -40,8 +40,8 @@ class SimParams:
     sw0: float = 0.25
     sg0: float = 0.05
     # bubble point (psia) dan kompresibilitas oil/air undersaturated (1/psi), default sheet REF xlsm.
-    # p0 > Pb dan sg0 = 0: semua sel mulai undersaturated (Rso = Rso(Pb)). sg0 > 0 selalu mulai saturated.
-    # Sel berpindah fasa sendiri saat p melewati Pb.
+    # p0 > Pb: semua sel mulai undersaturated (Rso = Rso(Pb)), sg0 diabaikan karena gas bebas tidak stabil di atas Pb.
+    # p0 <= Pb: semua sel mulai saturated dengan sg0. Sel berpindah fasa sendiri saat p melewati Pb.
     pb_psia: float = 4014.5
     co_psi_inv: float = 1.47e-5
     cw_psi_inv: float = 3.0e-6
@@ -81,7 +81,7 @@ class SimParams:
     perturb_dp_min_psia: float = 1.0
     perturb_ds: float = 1.0e-6
     tol_linear: float = 1.0e-10
-    # solver linear: "direct" (LU pita) | "gmres" | "bicgstab" (iteratif, preconditioner ILU(0))
+    # solver linear: "direct" (banded LU) | "gmres" | "bicgstab" (iteratif, preconditioner ILU(0))
     linear_solver: str = "direct"
     linear_max_iter: int = 200
     linear_restart: int = 30
@@ -157,6 +157,8 @@ class StepRow:
     eta_r: float
     reason: str
     linear_iter: int = 0
+    # waktu dinding per tahap (ms): residual, jacobian, factor, solve, check, update, log, total; kosong bila tidak diukur
+    timing: dict[str, float] = field(default_factory=dict)
     # log per iterasi Newton (iter 0 = residual awal step); dipakai UI untuk grafik residual dan koreksi Newton
     iters: list["IterLog"] = field(default_factory=list)
 
@@ -196,7 +198,10 @@ class JacobianOut:
     max_abs: float
     eta_t: float
     eta_p: float
-    values: list[float]
+    # entri tak nol saja (format COO): baris, kolom, nilai. Grid 25 x 25 punya 1875 unknown, bentuk padat 3,5 juta bilangan.
+    rows: list[int]
+    cols: list[int]
+    vals: list[float]
 
 
 @dataclass
@@ -206,6 +211,13 @@ class IterLog:
     alpha: float
     max_dp: float
     max_ds: float
+    # residual tak berdimensi dt|R|B/Vp per sel dan fasa, urut [oil, air, gas] tiap sel; None bila tidak dicatat
+    cells: list[float] | None = None
+    # sel dengan residual terbesar (untuk grid yang terlalu besar bagi `cells`): [indeks sel, oil, air, gas],
+    # urut dari yang terbesar; memuat pemuncak tiap fasa sehingga maksimum per fasa selalu lengkap
+    worst: list[list[float]] | None = None
+    # jumlah sel yang residual maksimumnya masih di atas toleransi pada iterasi ini
+    n_over: int = 0
 
 
 @dataclass
@@ -223,6 +235,8 @@ class SimResult:
     message: str
     converged: bool
     elapsed_ms: int = 0
+    # total waktu (ms) per tahap selama run: residual, jacobian, factor, solve, check, update, log, record, progress, other, total
+    profile: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Bentuk JSON camelCase yang sama dengan `SimResult` Rust (bisa dibaca UI)."""

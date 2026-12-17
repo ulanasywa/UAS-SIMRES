@@ -185,7 +185,8 @@ def test_result_to_dict_is_camel_case():
     d = simulate(SimParams(t_end_day=1.0)).to_dict()
     assert {"nx", "ny", "times", "p", "sw", "sg", "history", "steps", "summary", "jacobian"} <= set(d)
     assert "finalPWell" in d["summary"] and "tDay" in d["history"][0]
-    assert d["jacobian"]["n"] == 75 and len(d["jacobian"]["values"]) == 75 * 75
+    j = d["jacobian"]
+    assert j["n"] == 75 and len(j["rows"]) == len(j["cols"]) == len(j["vals"]) == j["nnz"]
 
 
 # ------------------------------------------------------------ solver iteratif
@@ -193,7 +194,7 @@ from simres_py.linear import bicgstab, gmres, ilu0  # noqa: E402
 
 
 def _banded_system(n_cells=12, seed=1):
-    """Sistem pita 3 komponen per sel, tidak simetris, dominan blok-diagonal."""
+    """Sistem banded 3 komponen per sel, tidak simetris, dominan blok-diagonal."""
     rng = np.random.default_rng(seed)
     n = 3 * n_cells
     m = 5
@@ -366,11 +367,10 @@ def test_saturated_to_undersaturated_when_gas_redissolves():
     assert out.summary.max_e_o_pct < 1e-3 and out.summary.max_e_g_pct < 1e-3
 
 
-def test_initial_free_gas_starts_saturated_even_above_pb():
-    """Sg0 > 0 dihormati: gas bebas ada, jadi sel saturated walaupun p0 > Pb."""
-    out = simulate(SimParams(p0_psia=3000.0, pb_psia=2000.0, sw0=0.25, sg0=0.1, t_end_day=30.0))
-    assert out.converged
-    assert out.sg[0] == pytest.approx(0.1) and out.history[0].n_undersat == 0
+def test_initial_above_pb_starts_undersaturated_and_ignores_sg0_by_default():
+    out = simulate(SimParams(p0_psia=3000.0, pb_psia=2000.0, sg0=0.1, t_end_day=1.0))
+    assert out.sg[0] == 0.0 and out.history[0].n_undersat == 25
+
 
 
 def test_immobile_oil_stops_with_clear_message():
@@ -409,3 +409,29 @@ def test_water_filled_cell_stops_cleanly_instead_of_grinding():
     # Corey dengan kasus yang sama berjalan normal
     ok = simulate(SimParams(relperm_mode="corey", well_type="water_injector", well_rate=300.0, sg0=0.03, pb_psia=9000.0, t_end_day=180.0))
     assert ok.converged and ok.summary.rejected_steps == 0
+
+
+def test_progress_callback_reports_every_step_without_changing_result():
+    events: list[dict] = []
+    cfg = SimParams(t_end_day=30.0)
+    with_cb = simulate(cfg, events.append)
+    plain = simulate(cfg)
+    assert with_cb.history[-1].p_avg == plain.history[-1].p_avg and with_cb.times == plain.times
+    assert len(events) == with_cb.summary.accepted_steps + with_cb.summary.rejected_steps
+    last = events[-1]
+    assert last["accepted"] and last["t"] == pytest.approx(30.0) and last["tEnd"] == 30.0
+    assert last["nAccepted"] == with_cb.summary.accepted_steps
+    assert len(last["eta"]) == last["iter"] + 1 and last["eta"][-1] <= cfg.tol_res
+
+
+def test_residual_per_cell_and_phase_is_logged_for_small_grids():
+    out = simulate(SimParams(t_end_day=20.0))
+    n = out.nx * out.ny
+    it = out.steps[-1].iters
+    assert all(l.cells is not None and len(l.cells) == 3 * n for l in it)
+    assert max(it[0].cells) == pytest.approx(it[0].eta_r, rel=1e-3)  # maks seluruh sel dan fasa = galat residual iterasi (4 angka signifikan)
+    g25 = simulate(SimParams(nx=25, ny=25, t_end_day=2.0))
+    assert g25.steps[-1].iters[0].cells is not None and len(g25.steps[-1].iters[0].cells) == 3 * 625
+    assert g25.jacobian is not None and g25.jacobian.n == 3 * 625
+    huge = simulate(SimParams(nx=35, ny=35, t_end_day=1.0))
+    assert huge.steps[-1].iters[0].cells is None

@@ -24,7 +24,7 @@ export interface InfoEntry {
   /** Langkah singkat cara kodenya bekerja. */
   how: string[];
   /** Hitungan dengan nilai input saat ini (teks biasa). */
-  live?: (p: SimParams, r?: SimResult | null) => string;
+  live?: (p: SimParams, r?: SimResult | null) => string | undefined;
 }
 
 const f = (v: number, sig = 5) =>
@@ -83,7 +83,7 @@ for j in range(ny):
     x = np.zeros(3 * n)
     x[0::3] = self.cfg.p0_psia
     x[1::3] = self.cfg.sw0
-    if self.initial_undersat():  # p0 > Pb dan sg0 = 0: semua sel undersaturated
+    if self.initial_undersat():  # p0 > Pb: semua sel undersaturated
         sat = np.zeros(n, dtype=bool)
         x[2::3] = rs_sat(Pb)  # Rso, gas terlarut penuh; Sg = 0
     else:
@@ -234,20 +234,6 @@ aw = pv * sw / f.bw`,
     live: (p) => `PV per sel = ${f(pvRef(p))} rb`,
   },
   {
-    key: "pref",
-    symbol: "pref",
-    title: "Tekanan referensi",
-    unit: "psia",
-    what: "Tekanan tempat porositas tepat sama dengan φref. Hanya menggeser titik acuan.",
-    code: [{ ...PV_FN, hl: [3] }],
-    how: [
-      "pref hanya muncul pada selisih (p − pref) di dalam faktor [1 + cr·(p − pref)].",
-      "Di p = pref, eksponennya nol sehingga φ = φref persis.",
-      "Mengubah pref menggeser seluruh kurva porositas terhadap tekanan, tidak mengubah fluida.",
-    ],
-    live: (p) => `φ pada p₀ = ${f(p.phiRef * (1 + p.crPsiInv * (p.p0Psia - p.pRefPsia)), 6)}`,
-  },
-  {
     key: "cr",
     symbol: "c_r",
     title: "Kompresibilitas batuan",
@@ -283,19 +269,6 @@ trans.append(BETA_C * cfg.k_md * (cfg.dx_ft * cfg.h_ft) / cfg.dy_ft)   # arah y`
       "Karena kx = ky, satu nilai k dipakai di kedua arah.",
     ],
     live: (p) => `T arah x = ${f(txGeo(p))},  WI = ${f(wi(p))}`,
-  },
-  {
-    key: "pv",
-    symbol: "PV",
-    title: "Volume pori per sel",
-    unit: "rb",
-    what: "Volume ruang pori satu sel pada tekanan referensi. Nilai turunan, tidak diisi manual.",
-    code: [{ ...PV_FN, hl: [4] }],
-    how: [
-      "Kartu ini memakai rumus yang sama dengan p = pref, jadi faktornya 1 dan PV = Vb·φref / 5,614583.",
-      "Saat simulasi berjalan, p berubah per sel sehingga PV ikut berubah sedikit lewat cr.",
-    ],
-    live: (p) => `PV = ${f(pvRef(p))} rb`,
   },
   {
     key: "cells",
@@ -345,7 +318,7 @@ jm = BandMatrix.zeros(dim, m)`,
     ],
     how: [
       "Tiap sel punya 3 unknown yang disimpan berurutan di x, jadi jumlahnya 3n.",
-      "Jacobian berukuran 3n × 3n, tetapi disimpan sebagai matriks pita selebar 3·Nx + 2, karena sel hanya terhubung ke tetangganya.",
+      "Jacobian berukuran 3n × 3n, tetapi disimpan sebagai banded matrix dengan bandwidth 3·Nx + 2, karena sel hanya terhubung ke tetangganya.",
       "Setiap iterasi Newton menyelesaikan sistem linear sebesar ini, itu sebabnya grid besar terasa lambat.",
     ],
     live: (p) => `3 × ${f(p.nx * p.ny)} = ${f(3 * p.nx * p.ny)} unknown`,

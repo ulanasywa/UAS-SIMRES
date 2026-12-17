@@ -14,14 +14,14 @@ export const SOLVER_INFO: InfoEntry[] = [
     key: "direct",
     symbol: "Direct",
     title: "Direct Solver",
-    what: "Menyelesaikan sistem linear J·dx = −R secara eksak dengan faktorisasi LU pita, sekali jalan.",
+    what: "Menyelesaikan sistem linear J·dx = −R secara eksak dengan faktorisasi banded LU, sekali jalan.",
     code: [
       {
         label: "newton.py · newton_step",
         lang: "py",
         src: `if cfg.linear_solver == "direct":
     if not j.factor():
-        return NewtonOut(False, x, sat, k - 1, eta, "faktorisasi LU pita gagal (pivot nol)", logs, lin_iter=lin_total)
+        return NewtonOut(False, x, sat, k - 1, eta, "faktorisasi banded LU gagal (pivot nol)", logs, lin_iter=lin_total)
     dx = j.solve_factored(rhs)`,
         hl: [2, 4],
       },
@@ -37,12 +37,12 @@ export const SOLVER_INFO: InfoEntry[] = [
       },
     ],
     how: [
-      "Matriks Jacobian disimpan sebagai pita selebar m, jadi eliminasi hanya menyentuh elemen di dalam pita.",
+      "Matriks Jacobian disimpan sebagai banded matrix dengan bandwidth m, jadi eliminasi hanya menyentuh elemen di dalam band.",
       "Hasilnya selalu jawaban yang sama untuk input yang sama, tanpa iterasi dan tanpa toleransi konvergensi.",
       "Gagal hanya bila pivot nol; lalu langkah waktu ditolak dan Δt dipotong.",
-      "Biaya naik cepat bersama lebar pita, jadi grid yang sangat besar terasa lambat.",
+      "Biaya naik cepat bersama bandwidth, jadi grid yang sangat besar terasa lambat.",
     ],
-    live: (p) => `pita m = ${f(3 * p.nx + 2)}, sistem ${f(3 * p.nx * p.ny)} × ${f(3 * p.nx * p.ny)}`,
+    live: (p) => `bandwidth m = ${f(3 * p.nx + 2)}, sistem ${f(3 * p.nx * p.ny)} × ${f(3 * p.nx * p.ny)}`,
   },
   {
     key: "iterative",
@@ -70,7 +70,7 @@ dx = sol.x`,
     live: (p) =>
       p.linearSolver === "direct"
         ? "Belum dipilih: sedang memakai Direct Solver"
-        : `${p.linearSolver === "gmres" ? "GMRES" : "BiCGSTAB"}, tol ${p.tolLinear.toExponential(1)}`,
+        : `${p.linearSolver === "gmres" ? "GMRES" : "BiCGSTAB"}, toleransi ${p.tolLinear.toExponential(1)}`,
   },
   {
     key: "method",
@@ -113,7 +113,7 @@ omega = (t @ s) / tt`,
   },
   {
     key: "tol",
-    symbol: "tol",
+    symbol: "ε_lin",
     title: "Toleransi solver linear",
     what: "Untuk iteratif: residual relatif ‖b − Ax‖/‖b‖ yang dicapai. Untuk keduanya: batas cek residual linear setelah solve.",
     code: [
@@ -238,12 +238,12 @@ rp = self.residual(xp, an, dt)`,
   {
     key: "band",
     symbol: "m",
-    title: "Lebar pita",
+    title: "Bandwidth",
     what: "Jarak terjauh elemen tidak nol dari diagonal: 3·Nx + 2.",
     code: [{ label: "model.py · Model.jacobian", lang: "py", src: `m = 3 * nx + 2`, hl: [1] }],
     how: [
       "Sel hanya terhubung ke tetangga kiri-kanan dan atas-bawah; jarak nomor terjauhnya sekitar Nx sel, atau 3·Nx unknown.",
-      "Karena itu Jacobian cukup disimpan dan difaktorkan di dalam pita ini.",
+      "Karena itu Jacobian cukup disimpan dan difaktorkan di dalam band ini.",
     ],
     live: (p) => `m = ${f(3 * p.nx + 2)}`,
   },
@@ -282,7 +282,7 @@ rp = self.residual(xp, an, dt)`,
     key: "bandwidth",
     symbol: "bw",
     title: "Bandwidth terukur",
-    what: "Lebar pita yang dilaporkan bersama tampilan Jacobian.",
+    what: "Bandwidth yang dilaporkan bersama tampilan Jacobian.",
     code: [
       {
         label: "simulate.py · _build_jacobian_view",
@@ -291,7 +291,7 @@ rp = self.residual(xp, an, dt)`,
         hl: [1],
       },
     ],
-    how: ["Sama dengan lebar pita m = 3·Nx + 2.", "Hanya tersedia untuk sistem sampai 300 unknown."],
+    how: ["Sama dengan bandwidth m = 3·Nx + 2.", "Hanya tersedia untuk sistem sampai 300 unknown."],
     live: (_p, r) => (r?.jacobian ? `bandwidth = ${f(r.jacobian.bandwidth)}` : NEED_RUN),
   },
   {

@@ -36,14 +36,25 @@ type View = { s: number; ox: number; oy: number };
 type Hover = { i: number; j: number; x: number; y: number };
 
 export default function JacobianCanvas({
-  values,
+  rows,
+  cols,
+  vals,
   n,
   nx,
 }: {
-  values: number[];
+  rows: number[];
+  cols: number[];
+  vals: number[];
   n: number;
   nx?: number;
 }) {
+  // pencarian nilai per (baris, kolom) untuk hover; hanya entri tak nol yang disimpan
+  const lookup = useMemo(() => {
+    const m = new Map<number, number>();
+    for (let k = 0; k < vals.length; k++) m.set(rows[k] * n + cols[k], vals[k]);
+    return m;
+  }, [rows, cols, vals, n]);
+  const valueAt = (i: number, j: number) => lookup.get(i * n + j) ?? 0;
   const wrapRef = useRef<HTMLDivElement>(null);
   const baseRef = useRef<HTMLCanvasElement>(null);
   const overRef = useRef<HTMLCanvasElement>(null);
@@ -67,7 +78,7 @@ export default function JacobianCanvas({
   const range = useMemo(() => {
     let lo = Infinity;
     let hi = -Infinity;
-    for (const v of values) {
+    for (const v of vals) {
       const a = Math.abs(v);
       if (a > 1e-30) {
         const l = Math.log10(a);
@@ -78,7 +89,7 @@ export default function JacobianCanvas({
     if (!Number.isFinite(lo)) lo = -30;
     if (!Number.isFinite(hi)) hi = 0;
     return { lo, hi, span: Math.max(1e-9, hi - lo) };
-  }, [values]);
+  }, [vals]);
 
   const clampView = useCallback(
     (v: View): View => {
@@ -170,7 +181,7 @@ export default function JacobianCanvas({
   /* ----------------------------------------------------------------- lapisan dasar */
   useEffect(() => {
     const canvas = baseRef.current;
-    if (!canvas || n <= 0 || values.length < n * n) return;
+    if (!canvas || n <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -206,22 +217,24 @@ export default function JacobianCanvas({
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
     }
-    for (let i = i0; i < i1; i++) {
-      for (let j = j0; j < j1; j++) {
-        const raw = values[i * n + j];
-        const a = Math.abs(raw);
-        if (a <= 1e-30) continue;
-        const x = GL + ox + j * sx;
-        const y = GT + oy + i * sy;
-        const t = (Math.log10(a) - range.lo) / range.span;
-        ctx.fillStyle = cssAt(t, "jac");
-        const w = gap ? sx - gap : Math.max(1, Math.ceil(sx));
-        const h = gap ? sy - gap : Math.max(1, Math.ceil(sy));
-        fillRound(ctx, x, y, w, h, gap ? Math.min(3, sm * 0.22) : 0);
-        if (showVals) {
-          ctx.fillStyle = t > 0.62 ? "#0f172a" : "#ffffff";
-          ctx.fillText(fmtVal(raw, 1), x + w / 2, y + h / 2);
-        }
+    // hanya entri tak nol yang digambar, jadi 25 × 25 sel (1875 × 1875) tetap ringan saat zoom dan geser
+    for (let k = 0; k < vals.length; k++) {
+      const i = rows[k];
+      const j = cols[k];
+      if (i < i0 || i >= i1 || j < j0 || j >= j1) continue;
+      const raw = vals[k];
+      const a = Math.abs(raw);
+      if (a <= 1e-30) continue;
+      const x = GL + ox + j * sx;
+      const y = GT + oy + i * sy;
+      const t = (Math.log10(a) - range.lo) / range.span;
+      ctx.fillStyle = cssAt(t, "jac");
+      const w = gap ? sx - gap : Math.max(1, Math.ceil(sx));
+      const h = gap ? sy - gap : Math.max(1, Math.ceil(sy));
+      fillRound(ctx, x, y, w, h, gap ? Math.min(3, sm * 0.22) : 0);
+      if (showVals) {
+        ctx.fillStyle = t > 0.62 ? "#0f172a" : "#ffffff";
+        ctx.fillText(fmtVal(raw, 1), x + w / 2, y + h / 2);
       }
     }
 
@@ -320,7 +333,7 @@ export default function JacobianCanvas({
     ctx.strokeStyle = "#d5d9e0";
     ctx.lineWidth = 1;
     ctx.strokeRect(GL + 0.5, GT + 0.5, PW - 1, PH - 1);
-  }, [values, n, view, W, H, PW, PH, fx, fy, range]);
+  }, [rows, cols, vals, n, view, W, H, PW, PH, fx, fy, range]);
 
   /* ------------------------------------------------------------------ lapisan hover */
   useEffect(() => {
@@ -405,7 +418,7 @@ export default function JacobianCanvas({
   const info = (() => {
     if (!hover) return null;
     const { i, j } = hover;
-    const v = values[i * n + j];
+    const v = valueAt(i, j);
     const blk = (k: number) => {
       const b = Math.floor(k / 3) + 1;
       return nx && nx > 0 ? `blok ${b} (${((b - 1) % nx) + 1}, ${Math.floor((b - 1) / nx) + 1})` : `blok ${b}`;

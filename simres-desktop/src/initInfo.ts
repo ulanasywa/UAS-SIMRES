@@ -1,5 +1,6 @@
 import type { CodeBlock, InfoEntry } from "./gridInfo";
 import type { SimParams, SimResult } from "./types";
+import { inPlace } from "./inPlace";
 
 /**
  * Panel penjelasan halaman Initial condition: kode asli + cara kerjanya.
@@ -17,7 +18,7 @@ const INITIAL_STATE: CodeBlock = {
     x = np.zeros(3 * n)
     x[0::3] = self.cfg.p0_psia
     x[1::3] = self.cfg.sw0
-    if self.initial_undersat():  # p0 > Pb dan sg0 = 0: semua sel undersaturated
+    if self.initial_undersat():  # p0 > Pb: semua sel undersaturated
         sat = np.zeros(n, dtype=bool)
         x[2::3] = rs_sat(Pb)  # Rso, gas terlarut penuh; Sg = 0
     else:
@@ -87,7 +88,7 @@ export const INIT_INFO: InfoEntry[] = [
     key: "sg0",
     symbol: "S_g0",
     title: "Saturasi gas awal",
-    what: "Fraksi ruang pori yang berisi gas bebas saat t = 0, seragam di semua sel.",
+    what: "Fraksi ruang pori yang berisi free gas saat t = 0, seragam di semua sel.",
     code: [
       { ...INITIAL_STATE, hl: [6, 11] },
       {
@@ -98,9 +99,9 @@ export const INIT_INFO: InfoEntry[] = [
       },
     ],
     how: [
-      "sg0 ditulis ke slot Sg semua sel lewat x[2::3] setiap kali sg0 > 0: gas bebas ada berarti oil sudah jenuh, walau p0 di atas Pb.",
-      "Kalau p0 > Pb dan sg0 = 0, semua sel mulai undersaturated: slot ketiga berisi Rso(Pb).",
-      "Gas di tempat = gas bebas (Sg / Bg) ditambah gas terlarut dalam oil (Rso · So / Bo).",
+      "Kalau p0 > Pb, semua sel mulai undersaturated: slot ketiga berisi Rso(Pb) dan sg0 diabaikan (oil belum jenuh, free gas tidak stabil).",
+      "Kalau p0 ≤ Pb, semua sel mulai saturated: sg0 ditulis ke slot Sg semua sel lewat x[2::3].",
+      "Gas di tempat = free gas (Sg / Bg) ditambah gas terlarut dalam oil (Rso · So / Bo).",
       "Jadi GIP awal tetap ada walaupun Sg0 = 0, karena oil mengandung gas terlarut.",
     ],
     live: (p) => `S_g0 = ${f(p.sg0)},  S_o0 = ${f(1 - p.sw0 - p.sg0)}`,
@@ -121,11 +122,20 @@ ao = pv * so / f.bo`,
         hl: [1, 4],
       },
       {
-        label: "model.py · Model.physical",
+        label: "simulate.py · _validate",
         lang: "py",
-        src: `if np.any(sw < -1e-10) or np.any(sg < -1e-10) or np.any(so < -1e-10):
-    return False`,
+        src: `if cfg.sw0 < 0.0 or cfg.sg0 < 0.0 or cfg.sw0 + cfg.sg0 >= 1.0:  # So0 harus > 0`,
         hl: [1],
+      },
+      {
+        label: "simulate.py · simulate",
+        lang: "py",
+        src: `so_now = 1.0 - sw_now - sg_now
+if so_now.min() <= 1.0e-9 and t < cfg.t_end_day - 1e-12:  # So = 0: sel penuh air
+    # ...
+    converged = False
+    break  # simulasi berhenti`,
+        hl: [2],
       },
     ],
     how: [
@@ -157,7 +167,7 @@ n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
       "OIP awal n0_o = jumlah nilai itu di seluruh sel (_seq_sum), dihitung sekali dari kondisi awal.",
       "Dipakai sebagai pembanding untuk recovery factor dan cek kekekalan massa.",
     ],
-    live: (_p, r) => (r ? `OIP = ${f(r.summary.oipStb)} STB` : NEED_RUN),
+    live: (p) => { const v = inPlace(p); return v ? `OIP = ${f(v.oipStb)} STB` : "S_o0 negatif, tidak dihitung"; },
   },
   {
     key: "wip",
@@ -180,14 +190,14 @@ n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
       "Tiap sel: volume pori × Sw, dibagi Bw.",
       "WIP awal n0_w = jumlah di seluruh sel.",
     ],
-    live: (_p, r) => (r ? `WIP = ${f(r.summary.wipStb)} STB` : NEED_RUN),
+    live: (p) => { const v = inPlace(p); return v ? `WIP = ${f(v.wipStb)} STB` : "S_o0 negatif, tidak dihitung"; },
   },
   {
     key: "gip",
     symbol: "GIP",
     title: "Gas in place awal",
     unit: "scf",
-    what: "Total gas di reservoir pada t = 0: gas bebas ditambah gas terlarut dalam oil.",
+    what: "Total gas di reservoir pada t = 0: free gas ditambah gas terlarut dalam oil.",
     code: [
       {
         label: "model.py · Model.inventory dan simulate.py · simulate",
@@ -200,62 +210,10 @@ n0_o, n0_w, n0_g = _seq_sum(ao0), _seq_sum(aw0), _seq_sum(ag0)`,
       },
     ],
     how: [
-      "Gas bebas = PV · Sg / Bg. Gas terlarut = PV · So / Bo · Rso.",
+      "Free gas = PV · Sg / Bg. Gas terlarut = PV · So / Bo · Rso.",
       "GIP awal n0_g = jumlah keduanya di seluruh sel, dalam scf.",
     ],
-    live: (_p, r) => (r ? `GIP = ${f(r.summary.gipScf / 1e8, 4)} × 10⁸ scf` : NEED_RUN),
-  },
-  {
-    key: "pv0",
-    symbol: "PV",
-    title: "Volume pori awal",
-    unit: "rb",
-    what: "Total volume ruang pori seluruh reservoir pada kondisi awal.",
-    code: [
-      PV_FN,
-      {
-        label: "simulate.py · simulate",
-        lang: "py",
-        src: `pv0 = _seq_sum(model.pv(x[0::3]))`,
-        hl: [1],
-      },
-    ],
-    how: [
-      "pv(p) menghitung volume pori satu sel pada tekanan p, dalam rb.",
-      "PV awal = jumlah pv(p0) untuk semua sel; karena p0 seragam, sama dengan N kali volume pori satu sel.",
-    ],
-    live: (_p, r) => (r ? `PV = ${f(r.summary.pv0Rb)} rb` : NEED_RUN),
-  },
-  {
-    key: "rf",
-    symbol: "RF",
-    title: "Recovery factor oil akhir",
-    unit: "%",
-    what: "Persentase oil awal yang sudah terproduksi di akhir simulasi.",
-    code: [
-      {
-        label: "simulate.py · simulate",
-        lang: "py",
-        src: `cum_o += qo * dt
-# ...
-h.np_o_stb, h.np_w_stb, h.np_g_scf = -cum_o, -cum_w, -cum_g`,
-        hl: [1, 3],
-      },
-      {
-        label: "params.py · Summary.rf_oil_pct",
-        lang: "py",
-        src: `@property
-def rf_oil_pct(self) -> float:
-    return 100.0 * self.final_np_o_stb / self.oip_stb if self.oip_stb else 0.0`,
-        hl: [3],
-      },
-    ],
-    how: [
-      "Tiap time step, laju oil dikali dt dijumlahkan menjadi kumulatif; produksi bertanda negatif sehingga Np = −kumulatif.",
-      "RF = Np akhir / OIP awal × 100 (properti rf_oil_pct). Nilainya baru ada setelah simulasi dijalankan.",
-    ],
-    live: (_p: SimParams, r?: SimResult | null) =>
-      r ? `RF = ${f((100 * r.summary.finalNpOStb) / r.summary.oipStb, 3)} %` : NEED_RUN,
+    live: (p) => { const v = inPlace(p); return v ? `GIP = ${f(v.gipScf / 1e8, 4)} × 10⁸ scf` : "S_o0 negatif, tidak dihitung"; },
   },
 ];
 

@@ -1,17 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { defaultParams, type SimParams, type SimResult } from "./types";
+import { listen } from "@tauri-apps/api/event";
+import { defaultParams, type SimParams, type SimProgress, type SimResult } from "./types";
 import SettingsToolbar, { type PageId } from "./components/SettingsToolbar";
 import Heatmap from "./components/Heatmap";
 import Reservoir3D from "./components/Reservoir3D";
+import SymmetryPanel from "./components/SymmetryPanel";
 import JacobianCanvas from "./components/JacobianCanvas";
-import SolverPanel from "./components/SolverPanel";
 import { Sym } from "./components/FormKit";
 import RunOverlay from "./components/RunOverlay";
+import NumericIcon from "./components/NumericIcons";
+import ResultHero from "./components/ResultHero";
+import { pickInfo, useInfoHost } from "./components/InfoHost";
+import { RESULT_INFO } from "./resultInfo";
+import { useAnimatedNumber } from "./useAnimatedNumber";
 import { getWells, TYPE_LABEL, rateUnit } from "./wells";
 import { gradientCss } from "./components/colors";
 import {
-  NumericCharts,
   PressureChart,
   ProductionChart,
   ProfileChart,
@@ -20,7 +25,7 @@ import {
 // Kartu editor sumur di halaman Hasil disembunyikan sementara.
 const SHOW_WELL_BAR = false;
 
-type Tab = "3d" | "maps" | "production" | "numeric" | "solver" | "jacobian" | "log";
+type Tab = "3d" | "maps" | "pressure" | "cumulative" | "jacobian" | "symmetry";
 type Prop3D = "p" | "so" | "sw" | "sg";
 
 const nf = (v: number, d = 0) =>
@@ -29,7 +34,6 @@ const nf = (v: number, d = 0) =>
     : "-";
 /** Pesan error dari Rust (pyengine::CANCEL_MSG) saat run dibatalkan. */
 const CANCELLED_MSG = "dibatalkan";
-const sci = (v: number) => (Number.isFinite(v) ? v.toExponential(2) : "-");
 const wellTypeLabel = (t: string) =>
   t === "water_injector" ? "Injektor air" : t === "gas_injector" ? "Injektor gas" : "Produser oil";
 const wellColor = (t: string) =>
@@ -53,27 +57,6 @@ function expandRange([lo, hi]: [number, number], minSpan: number): [number, numb
   if (hi - lo >= minSpan) return [lo, hi];
   const mid = 0.5 * (lo + hi);
   return [mid - minSpan / 2, mid + minSpan / 2];
-}
-
-function useAnimatedNumber(target: number, duration = 850): number {
-  const [val, setVal] = useState(0);
-  const current = useRef(0);
-  useEffect(() => {
-    let raf = 0;
-    const from = current.current;
-    const t0 = performance.now();
-    const tick = (now: number) => {
-      const k = Math.min(1, (now - t0) / duration);
-      const e = 1 - Math.pow(1 - k, 3);
-      const v = from + (target - from) * e;
-      current.current = v;
-      setVal(v);
-      if (k < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, duration]);
-  return val;
 }
 
 function Stat({
@@ -193,11 +176,16 @@ function PlaybackBar({
   );
 }
 
+const HASIL_INFO = pickInfo(RESULT_INFO, ["pw", "pa", "npo", "npg", "rf", "inj", "it", "conv", "maps", "ptime", "cum", "jac", "sym"]);
+
 export default function App() {
   const [params, setParams] = useState<SimParams>(defaultParams);
   const [result, setResult] = useState<SimResult | null>(null);
   const [lastParams, setLastParams] = useState<SimParams>(defaultParams);
   const [running, setRunning] = useState(false);
+  // lapisan proses tetap tampil setelah run selesai sampai user menekan "Selesai"
+  const [showDone, setShowDone] = useState(false);
+  const [progress, setProgress] = useState<SimProgress | null>(null);
   const [runParams, setRunParams] = useState<SimParams>(defaultParams);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState<PageId>("result");
@@ -206,6 +194,8 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [prop3d, setProp3d] = useState<Prop3D>("p");
+  const [mapView, setMapView] = useState<"2d" | "3d">("2d");
+  const [profProp, setProfProp] = useState<"p" | "so" | "sw" | "sg">("p");
   const [thickness, setThickness] = useState(0.8);
   const [autoRotate, setAutoRotate] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
@@ -213,19 +203,37 @@ export default function App() {
   const sideRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
 
-  async function run(p: SimParams) {
+  async function run(p: SimParams, confirmDone = true) {
     setRunning(true);
+    setShowDone(false);
     setRunParams(p);
     setError(null);
+    setProgress(null);
+    // jalannya iterasi dari mesin; bila event tidak ada (di luar Tauri atau mesin lama) overlay tetap tampil tanpa rincian
+    let unlisten: (() => void) | null = null;
+    try {
+      // dua run bisa tumpang tindih (mis. run otomatis awal belum selesai): hanya event run terbaru yang dipakai
+      let seenRun = 0;
+      unlisten = await listen<SimProgress>("sim-progress", (e) => {
+        const r = e.payload.run ?? 0;
+        if (r < seenRun) return;
+        seenRun = r;
+        setProgress(e.payload);
+      });
+    } catch {
+      unlisten = null;
+    }
     try {
       // Semua sumur memakai kontrol laju (rate), default engine.
       const res = await invoke<SimResult>("run_simulation", { params: p });
       setLastParams(p);
       setResult(res);
+      setShowDone(confirmDone);
     } catch (e) {
       // dibatalkan user: hasil lama dibiarkan, tidak ditampilkan sebagai error
       if (e !== CANCELLED_MSG) setError(typeof e === "string" ? e : JSON.stringify(e));
     } finally {
+      unlisten?.();
       setRunning(false);
     }
   }
@@ -238,7 +246,7 @@ export default function App() {
       booted.current = true;
       sideRef.current?.scrollTo(0, 0);
       mainRef.current?.scrollTo(0, 0);
-      void run(defaultParams);
+      void run(defaultParams, false); // run otomatis saat aplikasi dibuka tidak perlu konfirmasi
     }
   }, []);
 
@@ -389,6 +397,8 @@ export default function App() {
   const soWell = sov[well] ?? 0;
   const soEdge = sov[0] ?? 0;
 
+  const info = useInfoHost(HASIL_INFO, lastParams, result, page);
+
   return (
     <div className="app">
       <SettingsToolbar
@@ -405,30 +415,11 @@ export default function App() {
 
       {page === "result" ? (
       <main className="main" ref={mainRef}>
-        {running ? <RunOverlay params={runParams} onCancel={cancelRun} /> : null}
-        <header className="topbar">
-          <div>
-            <h1>{result ? `Base case ${result.nx} × ${result.ny}` : "Simulator Reservoir"}</h1>
-            <p>Fully implicit · {nf(domainX)} × {nf(domainY)} ft · backward Euler · Newton-Raphson</p>
-          </div>
-          <div className="topbar-badges">
-            {result ? (
-              <>
-                <span className={"badge " + (result.converged ? "good" : "bad")}>
-                  {result.converged ? "Konvergen" : "Belum konvergen"}
-                </span>
-                <span className="badge">{result.summary.acceptedSteps} step</span>
-                <span className="badge">{nf(result.elapsedMs / 1000, 2)} s</span>
-                {getWells(lastParams).map((w, k) => (
-                  <span className="badge" key={k}>{w.name} · {TYPE_LABEL[w.type]} · {nf(w.rate, 0)} {rateUnit(w.type)}</span>
-                ))}
-                {playing ? <span className="badge live"><span className="live-dot" /> Animasi</span> : null}
-              </>
-            ) : (
-              <span className="badge">menunggu run</span>
-            )}
-          </div>
-        </header>
+        {info.mark}
+        {info.drawer}
+        {running || showDone ? (
+          <RunOverlay params={runParams} progress={progress} done={!running} summary={result?.summary ?? null} onCancel={cancelRun} onDone={() => setShowDone(false)} />
+        ) : null}
 
         {error ? (
           <div className="alert" role="alert">
@@ -445,9 +436,9 @@ export default function App() {
             <div className="well-bar-tools">
               <div className="prop-switch kr-switch">
                 <button className={params.relpermMode === "base" ? "active" : ""}
-                  onClick={() => setParams((p) => ({ ...p, relpermMode: "base" }))} type="button">Kr XLSM</button>
+                  onClick={() => setParams((p) => ({ ...p, relpermMode: "base" }))} type="button">Dataset 1</button>
                 <button className={params.relpermMode === "corey" ? "active" : ""}
-                  onClick={() => setParams((p) => ({ ...p, relpermMode: "corey" }))} type="button">Kr Corey</button>
+                  onClick={() => setParams((p) => ({ ...p, relpermMode: "corey" }))} type="button">Dataset 2</button>
               </div>
               <button className="preset-btn" onClick={applyWaterflood} type="button">Waterflood</button>
               <span className="muted">blok {paramBlock}</span>
@@ -551,42 +542,39 @@ export default function App() {
 
         {result ? (
           <>
-            <section className="stats-row">
-              <Stat label="Tekanan sumur" value={result.summary.finalPWell} format={(v) => nf(v, 1)} unit="psia"
-                note={`turun ${nf(params.p0Psia - result.summary.finalPWell, 1)} psi dari p₀`} accent="#22d3ee" delay={0} />
-              <Stat label="Tekanan rata-rata" value={result.summary.finalPAvg} format={(v) => nf(v, 1)} unit="psia"
-                note="seluruh blok, di akhir" delay={60} />
-              <Stat
-                label={lastParams.wellType === "water_injector" ? "Injeksi air" : lastParams.wellType === "gas_injector" ? "Injeksi gas" : "Oil terproduksi"}
-                value={
-                  lastParams.wellType === "water_injector" ? -(result.history[result.history.length - 1].npWStb)
-                    : lastParams.wellType === "gas_injector" ? -(result.history[result.history.length - 1].npGScf) / 1e6
-                      : result.history[result.history.length - 1].npOStb
-                }
-                format={(v) => nf(v, lastParams.wellType === "gas_injector" ? 2 : 0)}
-                unit={lastParams.wellType === "gas_injector" ? "MMscf" : "STB"}
-                note={lastParams.wellType === "oil_producer" ? `laju tetap ${nf(lastParams.wellRate)} STB/hari` : "total yang diinjeksikan"}
-                accent={lastParams.wellType === "water_injector" ? "#38bdf8" : lastParams.wellType === "gas_injector" ? "#34d399" : "#34d399"}
-                delay={120} />
-              <Stat
-                label={lastParams.wellType === "oil_producer" ? "Gas terproduksi" : "Oil terproduksi"}
-                value={lastParams.wellType === "oil_producer" ? result.history[result.history.length - 1].npGScf / 1e6 : result.history[result.history.length - 1].npOStb}
-                format={(v) => nf(v, lastParams.wellType === "oil_producer" ? 2 : 0)}
-                unit={lastParams.wellType === "oil_producer" ? "MMscf" : "STB"}
-                note={lastParams.wellType === "oil_producer" ? "gas terlarut dari oil" : "sumur tidak memproduksi"}
-                accent="#a78bfa" delay={180} />
-              <Stat label="Iterasi Newton" value={result.summary.meanNewtonIter} format={(v) => nf(v, 1)} unit="per langkah"
-                note={`${nf(result.summary.rejectedSteps)} langkah waktu ditolak`} delay={240} />
-            </section>
+            <ResultHero
+              info={info.I}
+              result={result}
+              params={lastParams}
+              domainX={domainX}
+              domainY={domainY}
+              playing={playing}
+              snapshot={{
+                label: p3.label,
+                unit: p3.unit,
+                digits: p3.digits,
+                tDay: result.times[si] ?? 0,
+                well: { value: wellValue, cell: `sel (${wellI}, ${wellJ})` },
+                avg: { value: avgValue, count: n },
+                min: { value: p3.data[0], cell: cellAt(idxMin) },
+                max: { value: p3.data[1], cell: cellAt(idxMax) },
+              }}
+            />
 
-            <nav className="tabs">
-              <button className={tab === "3d" ? "active" : ""} onClick={() => setTab("3d")}>3D</button>
-              <button className={tab === "maps" ? "active" : ""} onClick={() => setTab("maps")}>Peta & profil</button>
-              <button className={tab === "production" ? "active" : ""} onClick={() => setTab("production")}>Laju & kumulatif</button>
-              <button className={tab === "numeric" ? "active" : ""} onClick={() => setTab("numeric")}>Numerik</button>
-              <button className={tab === "solver" ? "active" : ""} onClick={() => setTab("solver")}>Solver</button>
-              <button className={tab === "jacobian" ? "active" : ""} onClick={() => setTab("jacobian")}>Jacobian</button>
-              <button className={tab === "log" ? "active" : ""} onClick={() => setTab("log")}>Log step</button>
+            <nav className="tabs sv-tabs" role="tablist" aria-label="Tampilan hasil">
+              {([
+                ["3d", "3D", "cube"],
+                ["maps", "Peta & profil", "map"],
+                ["pressure", "Tekanan", "rate"],
+                ["cumulative", "Kumulatif", "cum"],
+                ["jacobian", "Jacobian", "jacobian"],
+                ["symmetry", "Simetri", "symmetry"],
+              ] as const).map(([id, label, icon]) => (
+                <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+                  <NumericIcon kind={icon} />
+                  <span>{label}</span>
+                </button>
+              ))}
             </nav>
 
             {tab === "3d" ? (
@@ -603,21 +591,27 @@ export default function App() {
                         </button>
                       ))}
                     </div>
-                    <div className="three-tools">
-                      <label className="toggle"><input type="checkbox" checked={autoRotate}
-                        onChange={(e) => setAutoRotate(e.target.checked)} /><span /> Orbit otomatis</label>
-                      <label className="toggle"><input type="checkbox" checked={showGrid}
-                        onChange={(e) => setShowGrid(e.target.checked)} /><span /> Grid sel</label>
-                      <label className="zscale">Tebal visual
+                    <div className="three-tools" role="group" aria-label="Pengaturan tampilan 3D">
+                      <label className="toggle" title="Putar reservoir otomatis">
+                        <input type="checkbox" checked={autoRotate} onChange={(e) => setAutoRotate(e.target.checked)} /><span />
+                        Orbit otomatis
+                      </label>
+                      <i className="tt-sep" aria-hidden="true" />
+                      <label className="toggle" title="Tampilkan garis batas antar sel">
+                        <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} /><span />
+                        Grid sel
+                      </label>
+                      <i className="tt-sep" aria-hidden="true" />
+                      <label className="zscale" title="Skala tinggi visual blok (tidak mengubah hasil)">
+                        <span>Tebal visual</span>
                         <input type="range" min={0.2} max={2} step={0.1} value={thickness}
+                          style={{ ["--fill" as string]: `${((thickness - 0.2) / 1.8) * 100}%` }}
                           onChange={(e) => setThickness(Number(e.target.value))} />
+                        <output>{nf(thickness, 1)}×</output>
                       </label>
                     </div>
                   </div>
 
-                  <div className="three-grid-label">
-                    Grid {result.nx} × {result.ny} · {result.nx * result.ny} sel · {getWells(lastParams).map((w) => `${w.name} (${TYPE_LABEL[w.type]}) sel (${w.i},${w.j})`).join(" + ")}
-                  </div>
                   <Reservoir3D key={`${result.nx}x${result.ny}-${getWells(lastParams).map((w) => `${w.i},${w.j},${w.type},${w.name}`).join("|")}`} values={p3.values} nx={result.nx} ny={result.ny}
                     min={p3.scale[0]} max={p3.scale[1]} palette={p3.palette} wells={getWells(lastParams)}
                     thicknessScale={thickness} autoRotate={autoRotate} showGrid={showGrid} />
@@ -626,16 +620,7 @@ export default function App() {
                     <span>{nf(p3.scale[0], p3.digits)}</span>
                     <div className="colorbar-bar" style={{ background: gradientCss(p3.palette) }} />
                     <span>{nf(p3.scale[1], p3.digits)}</span>
-                    <span className="legend-tag">
-                      {p3.label} · skala per snapshot, tanpa blok sumur · {nf(domainX)} × {nf(domainY)} × {nf(lastParams.hFt)} ft
-                    </span>
                   </div>
-                  {prop3d === "p" ? (
-                    <div className="note-inline">
-                      Skala warna dihitung tanpa blok sumur supaya selisih antarblok terlihat; blok sumur berada di ujung gelap (tekanan terendah).
-                      {" "}Penurunan total reservoir sekitar {nf(p0 - result.summary.finalPAvg, 1)} psi tidak terbaca dari warna.
-                    </div>
-                  ) : null}
                   {prop3d === "so" ? (
                     <div className="note-inline">
                       RF oil baru {nf(rfOil, 2)}% OIP. So blok sumur {nf(soWell, 3)}, tepi {nf(soEdge, 3)}.
@@ -650,21 +635,10 @@ export default function App() {
                   ) : null}
                   {prop3d === "sg" ? (
                     <div className="note-inline">
-                      Gas bebas terbentuk dari penurunan R<sub>so</sub> dan menumpuk di blok sumur;
+                      Free gas terbentuk dari penurunan R<sub>so</sub> dan menumpuk di blok sumur;
                       free gas tidak diproduksi pada model sumur ini.
                     </div>
                   ) : null}
-                </div>
-
-                <div className="three-stats">
-                  <Stat label="Blok sumur" value={wellValue} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note={`sel (${wellI}, ${wellJ})`} accent="#f43f5e" duration={320} />
-                  <Stat label="Rata-rata semua blok" value={avgValue} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note={`dari ${nf(n)} blok`} duration={320} />
-                  <Stat label="Terendah antarblok" value={p3.data[0]} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note={cellAt(idxMin)} duration={320} />
-                  <Stat label="Tertinggi antarblok" value={p3.data[1]} format={(v) => nf(v, p3.digits)} unit={p3.unit}
-                    note={cellAt(idxMax)} accent="#fbbf24" duration={320} />
                 </div>
               </div>
             ) : null}
@@ -674,98 +648,113 @@ export default function App() {
                 <PlaybackBar times={result.times} index={si} setIndex={setSnap}
                   playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} />
 
-                <div className="snap-meta card snap-strip">
-                  <span>p sumur {nf(pv[well] ?? 0, 1)} psia</span>
-                  <span>p rata-rata {nf(pv.reduce((a, b) => a + b, 0) / Math.max(1, n), 1)} psia</span>
-                  <span><Sym>So</Sym> rata-rata {nf(sov.reduce((a, b) => a + b, 0) / Math.max(1, n), 4)}</span>
-                  <span><Sym>Sw</Sym> rata-rata {nf(swv.reduce((a, b) => a + b, 0) / Math.max(1, n), 5)}</span>
-                  <span><Sym>Sg</Sym> rata-rata {nf(sgv.reduce((a, b) => a + b, 0) / Math.max(1, n), 4)}</span>
+                <div className="map-view-bar">
+                  <div className="prop-switch" role="tablist" aria-label="Tampilan peta">
+                    {([["2d", "2D", "map"], ["3d", "3D", "cube"]] as const).map(([id, label, icon]) => (
+                      <button key={id} type="button" role="tab" aria-selected={mapView === id} className={mapView === id ? "active" : ""} onClick={() => setMapView(id)}>
+                        <NumericIcon kind={icon} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {mapView === "3d" ? <span className="muted">drag untuk orbit · scroll untuk zoom · klik sel untuk memindahkan sumur</span> : null}
                 </div>
-                <div className="scale-row">
-                  <span className="muted">{SCALE_HINT}{wellOut ? " Blok sumur berada di luar skala (warnanya jenuh)." : ""}</span>
-                </div>
-                <div className="note-inline">Klik sel pada peta untuk memindahkan sumur, lalu klik Jalankan simulasi.</div>
 
                 <div className="maps-grid">
-                  <div className="card map-card">
-                    <div className="card-head"><h3>Tekanan</h3><span className="muted">psia</span></div>
-                    <Heatmap values={pv} nx={result.nx} ny={result.ny} min={pRange[0]} max={pRange[1]}
-                      palette="p" wellIndex={well} wellColor={wellColor(lastParams.wellType)} well2Index={well2Index} well2Color={wellColor(lastParams.well2Type)} onCellClick={moveWell} digits={1} unit="psia" />
-                  </div>
-                  <div className="card map-card">
-                    <div className="card-head"><h3>Saturasi oil</h3><span className="muted">fraksi</span></div>
-                    <Heatmap values={sov} nx={result.nx} ny={result.ny} min={soScale[0]} max={soScale[1]}
-                      palette="so" wellIndex={well} wellColor={wellColor(lastParams.wellType)} well2Index={well2Index} well2Color={wellColor(lastParams.well2Type)} onCellClick={moveWell} digits={4} />
-                  </div>
-                  <div className="card map-card">
-                    <div className="card-head"><h3>Saturasi air</h3><span className="muted">fraksi</span></div>
-                    <Heatmap values={swv} nx={result.nx} ny={result.ny} min={swScale[0]} max={swScale[1]}
-                      palette="sw" wellIndex={well} wellColor={wellColor(lastParams.wellType)} well2Index={well2Index} well2Color={wellColor(lastParams.well2Type)} onCellClick={moveWell} digits={5} />
-                    <div className="note-inline">Air immobile: k<sub>rw</sub> = 0 pada tabel SWOF xlsm.</div>
-                  </div>
-                  <div className="card map-card">
-                    <div className="card-head"><h3>Saturasi gas</h3><span className="muted">fraksi</span></div>
-                    <Heatmap values={sgv} nx={result.nx} ny={result.ny} min={sgScale[0]} max={sgScale[1]}
-                      palette="sg" wellIndex={well} wellColor={wellColor(lastParams.wellType)} well2Index={well2Index} well2Color={wellColor(lastParams.well2Type)} onCellClick={moveWell} digits={4} />
-                    <div className="note-inline">Gas bebas menumpuk di blok sumur; free gas tidak diproduksi.</div>
-                  </div>
+                  {([
+                    { k: "p", title: "Tekanan", unit: "psia", vals: pv, scale2: pRange, scale3: pScale, palette: "p", digits: 1, note: null },
+                    { k: "so", title: "Saturasi oil", unit: "fraksi", vals: sov, scale2: soScale, scale3: soScale, palette: "so", digits: 4, note: null },
+                    { k: "sw", title: "Saturasi air", unit: "fraksi", vals: swv, scale2: swScale, scale3: swScale, palette: "sw", digits: 5, note: <>Air immobile: k<sub>rw</sub> = 0 pada tabel SWOF xlsm.</> },
+                    { k: "sg", title: "Saturasi gas", unit: "fraksi", vals: sgv, scale2: sgScale, scale3: sgScale, palette: "sg", digits: 4, note: <>Free gas menumpuk di blok sumur dan tidak diproduksi.</> },
+                  ] as const).map((m) => (
+                    <div className="card map-card" key={m.k}>
+                      <div className="card-head"><h3>{m.title}{info.I("maps")}</h3><span className="muted">{m.unit}</span></div>
+                      <div className="map-stats">
+                        <span>sumur <b>{nf(m.vals[well] ?? 0, m.digits)}</b></span>
+                        <span>rata-rata <b>{nf(m.vals.reduce((a, b) => a + b, 0) / Math.max(1, n), m.digits)}</b></span>
+                      </div>
+                      {mapView === "2d" ? (
+                        <Heatmap values={m.vals} nx={result.nx} ny={result.ny} min={m.scale2[0]} max={m.scale2[1]}
+                          palette={m.palette} wellIndex={well} wellColor={wellColor(lastParams.wellType)} well2Index={well2Index} well2Color={wellColor(lastParams.well2Type)} onCellClick={moveWell} digits={m.digits} unit={m.k === "p" ? "psia" : undefined} />
+                      ) : (
+                        <>
+                          <Reservoir3D key={`${m.k}-${result.nx}x${result.ny}-${getWells(lastParams).map((w) => `${w.i},${w.j},${w.type},${w.name}`).join("|")}`}
+                            values={m.vals} nx={result.nx} ny={result.ny} min={m.scale3[0]} max={m.scale3[1]} palette={m.palette}
+                            wells={getWells(lastParams)} thicknessScale={thickness} autoRotate={false} showGrid={showGrid}
+                            selected={well} onSelect={moveWell} />
+                          <div className="three-legend">
+                            <span>{nf(m.scale3[0], m.digits)}</span>
+                            <div className="colorbar-bar" style={{ background: gradientCss(m.palette) }} />
+                            <span>{nf(m.scale3[1], m.digits)}</span>
+                          </div>
+                        </>
+                      )}
+                      {m.note ? <div className="note-inline">{m.note}</div> : null}
+                    </div>
+                  ))}
                 </div>
 
                 <div className="card">
-                  <div className="card-head"><h3>Profil tekanan baris sumur</h3>
-                    <span className="muted">t = {nf(result.times[si], 1)} hari · sumur di x = {nf((Math.floor(result.nx / 2) + 0.5) * lastParams.dxFt)} ft</span></div>
-                  <ProfileChart values={pv.slice(Math.floor(result.ny / 2) * result.nx,
-                    (Math.floor(result.ny / 2) + 1) * result.nx)} nx={result.nx} dx={lastParams.dxFt} label="psia" />
+                  {(() => {
+                    const PROF = {
+                      p: { name: "Tekanan", vals: pv, unit: "psia", color: "#111111", sat: false },
+                      so: { name: "Saturasi oil", vals: sov, unit: "fraksi", color: "#f47230", sat: true },
+                      sw: { name: "Saturasi air", vals: swv, unit: "fraksi", color: "#257de0", sat: true },
+                      sg: { name: "Saturasi gas", vals: sgv, unit: "fraksi", color: "#00b894", sat: true },
+                    } as const;
+                    const pr = PROF[profProp];
+                    const row = lastParams.wellJ - 1;
+                    return (
+                      <>
+                        <div className="card-head">
+                          <h3>Profil {pr.name.toLowerCase()} baris sumur</h3>
+                          <span className="muted">t = {nf(result.times[si], 1)} hari · baris {lastParams.wellJ} · {lastParams.wellName} di sel ({lastParams.wellI}, {lastParams.wellJ}), x = {nf((lastParams.wellI - 0.5) * lastParams.dxFt)} ft</span>
+                        </div>
+                        <div className="prop-switch prof-switch" role="tablist" aria-label="Besaran profil">
+                          {(["p", "so", "sw", "sg"] as const).map((k) => (
+                            <button key={k} type="button" role="tab" aria-selected={profProp === k} className={profProp === k ? "active" : ""} onClick={() => setProfProp(k)}>
+                              <i style={{ background: PROF[k].color }} />
+                              <span>{PROF[k].name}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <ProfileChart values={pr.vals.slice(row * result.nx, (row + 1) * result.nx)} dx={lastParams.dxFt}
+                          label={pr.unit} title={pr.name} color={pr.color} saturation={pr.sat}
+                          wells={getWells(lastParams).filter((w) => w.j === lastParams.wellJ).map((w) => ({ i: w.i, name: w.name, color: wellColor(w.type) }))} />
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             ) : null}
 
-            {tab === "production" ? (
-              <div className="tab-panel two-col" key="production">
+            {tab === "pressure" ? (
+              <div className="tab-panel" key="pressure">
                 <div className="card chart-card">
-                  <div className="card-head"><h3>Tekanan vs waktu</h3><span className="muted">blok sumur dan rata-rata</span></div>
+                  <div className="card-head"><h3>Tekanan vs waktu{info.I("ptime")}</h3><span className="muted">blok sumur dan rata-rata</span></div>
                   <PressureChart history={result.history} pb={lastParams.pb} />
                 </div>
+              </div>
+            ) : null}
+
+            {tab === "cumulative" ? (
+              <div className="tab-panel" key="cumulative">
+                <div className="cum-grid">
                 <div className="card chart-card">
-                  <div className="card-head"><h3>Produksi kumulatif</h3><span className="muted">oil dan gas</span></div>
-                  <ProductionChart history={result.history} />
-                  {lastParams.wellType !== "oil_producer" ? (
-                    <div className="note-inline">
-                      Mode injeksi: chart produksi tidak menampilkan injeksi. Lihat peta tekanan dan saturasi,
-                      serta kartu {lastParams.wellType === "water_injector" ? "Injeksi air" : "Injeksi gas"} di atas.
-                    </div>
-                  ) : null}
+                  <div className="card-head"><h3>Produksi kumulatif oil{info.I("cum")}</h3><span className="muted">STB</span></div>
+                  <ProductionChart history={result.history} phase="oil" />
                 </div>
-              </div>
-            ) : null}
-
-            {tab === "numeric" ? (
-              <div className="tab-panel" key="numeric">
-                <NumericCharts history={result.history} />
-                <div className="card">
-                  <div className="card-head"><h3>Ringkasan numerik</h3><span className="muted">per step diterima</span></div>
-                  <div className="table-wrap">
-                    <table>
-                      <thead><tr><th>Step</th><th>t (hari)</th><th>dt (hari)</th><th>Iterasi</th><th>η r</th><th>Status</th><th>Alasan</th></tr></thead>
-                      <tbody>
-                        {result.steps.slice(-24).map((s) => (
-                          <tr key={s.step}>
-                            <td>{s.step}</td><td>{nf(s.tDay, 2)}</td><td>{nf(s.dtDay, 4)}</td>
-                            <td>{s.newtonIter}</td><td className="mono">{sci(s.etaR)}</td>
-                            <td>{s.accepted ? <span className="tag good">diterima</span> : <span className="tag bad">ditolak</span>}</td>
-                            <td className="muted">{s.reason}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                <div className="card chart-card">
+                  <div className="card-head"><h3>Produksi kumulatif gas{info.I("cum")}</h3><span className="muted">MMscf</span></div>
+                  <ProductionChart history={result.history} phase="gas" />
+                </div>
+                </div>
+                {lastParams.wellType !== "oil_producer" ? (
+                  <div className="note-inline">
+                    Mode injeksi: chart produksi tidak menampilkan injeksi. Lihat peta tekanan dan saturasi,
+                    serta kartu {lastParams.wellType === "water_injector" ? "Injeksi air" : "Injeksi gas"} di atas.
                   </div>
-                </div>
-              </div>
-            ) : null}
-
-            {tab === "solver" ? (
-              <div className="tab-panel" key="solver">
-                <SolverPanel result={result} params={lastParams} />
+                ) : null}
               </div>
             ) : null}
 
@@ -782,10 +771,10 @@ export default function App() {
 
                     <div className="card">
                       <div className="card-head">
-                        <h3>Matriks Jacobian {result.jacobian.n} × {result.jacobian.n}</h3>
+                        <h3>Matriks Jacobian {result.jacobian.n} × {result.jacobian.n}{info.I("jac")}</h3>
                       </div>
                       <div className="jac-wrap">
-                        <JacobianCanvas values={result.jacobian.values} n={result.jacobian.n} nx={result.nx} />
+                        <JacobianCanvas rows={result.jacobian.rows} cols={result.jacobian.cols} vals={result.jacobian.vals} n={result.jacobian.n} nx={result.nx} />
                       </div>
                       <div className="note-inline">
                         Kolom = variabel [p, <Sym>Sw</Sym>, <Sym>Sg</Sym>] per blok; baris = persamaan [R<sub>o</sub>, R<sub>w</sub>, R<sub>g</sub>] per blok.
@@ -805,32 +794,12 @@ export default function App() {
               </div>
             ) : null}
 
-            {tab === "log" ? (
-              <div className="tab-panel card" key="log">
-                <div className="card-head"><h3>Log seluruh time step</h3>
-                  <span className="muted">{result.summary.acceptedSteps} diterima · {result.summary.rejectedSteps} ditolak</span></div>
-                <div className="table-wrap tall">
-                  <table>
-                    <thead><tr><th>Step</th><th>t (hari)</th><th>dt (hari)</th><th>Iterasi</th><th>η r</th><th>Status</th><th>Alasan</th></tr></thead>
-                    <tbody>
-                      {result.steps.map((s) => (
-                        <tr key={s.step}>
-                          <td>{s.step}</td><td>{nf(s.tDay, 2)}</td><td>{nf(s.dtDay, 4)}</td>
-                          <td>{s.newtonIter}</td><td className="mono">{sci(s.etaR)}</td>
-                          <td>{s.accepted ? <span className="tag good">diterima</span> : <span className="tag bad">ditolak</span>}</td>
-                          <td className="muted">{s.reason}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+            {tab === "symmetry" ? (
+              <div className="tab-panel" key="symmetry">
+                <SymmetryPanel result={result} params={lastParams} info={info.I} />
               </div>
             ) : null}
 
-            <footer className="foot">
-              <span>{result.message}</span>
-              <span>PVT dan kr dari xlsm · 2D satu lapisan · spasi: play/pause · ← →: step</span>
-            </footer>
           </>
         ) : (
           <div className="empty">

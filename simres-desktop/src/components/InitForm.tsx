@@ -3,6 +3,7 @@ import type { SimParams, SimResult } from "../types";
 import { INIT_BY_KEY, INIT_INFO } from "../initInfo";
 import PoreIllustration from "./PoreIllustration";
 import { Field, InfoDrawer, NumInput, Stat, Sym } from "./FormKit";
+import { inPlace } from "../inPlace";
 import "../gridform.css";
 
 const nf = (v: number, d = 0) =>
@@ -29,8 +30,7 @@ export default function InitForm({
   const entry = active ? INIT_BY_KEY[active] : null;
 
   const so0 = 1 - params.sw0 - params.sg0;
-  const s = result?.summary;
-  const rf = result ? (100 * result.summary.finalNpOStb) / result.summary.oipStb : NaN;
+  const ip = so0 >= 0 ? inPlace(params) : null; // dinamis: ikut input, tanpa perlu running
   const dash = "–";
 
   return (
@@ -42,7 +42,7 @@ export default function InitForm({
         </header>
         <div className="gf-fields gf-fields-4">
           <Field info={I("p0")} active={active} onInfo={toggle}>
-            <NumInput label="Tekanan awal p₀" value={params.p0Psia} step={100} unit="psia" onChange={set("p0Psia")} />
+            <NumInput label="Tekanan awal p₀" value={params.p0Psia} step={100} unit="psia" onChange={(v) => setParams((p) => ({ ...p, p0Psia: v, pRefPsia: v }))} />
           </Field>
           <Field info={I("sw0")} active={active} onInfo={toggle}>
             <NumInput label="Saturasi air awal" value={params.sw0} step={0.01} onChange={set("sw0")} />
@@ -64,14 +64,12 @@ export default function InitForm({
       <section className="gf-section">
         <header>
           <h3>Fluida di tempat</h3>
-          <p>{result ? "Dari hasil simulasi terakhir." : "Muncul setelah simulasi dijalankan."}</p>
+          <p>Dihitung langsung dari input, ikut berubah saat nilai diubah.</p>
         </header>
         <div className="gf-stats">
-          <Stat info={I("oip")} active={active} onInfo={toggle} value={s ? `${nf(s.oipStb)} STB` : dash} />
-          <Stat info={I("wip")} active={active} onInfo={toggle} value={s ? `${nf(s.wipStb)} STB` : dash} />
-          <Stat info={I("gip")} active={active} onInfo={toggle} value={s ? `${nf(s.gipScf / 1e8, 3)} × 10⁸ scf` : dash} />
-          <Stat info={I("pv0")} active={active} onInfo={toggle} value={s ? `${nf(s.pv0Rb)} rb` : dash} />
-          <Stat info={I("rf")} active={active} onInfo={toggle} value={s ? `${nf(rf, 2)} %` : dash} />
+          <Stat info={I("oip")} active={active} onInfo={toggle} value={ip ? `${nf(ip.oipStb)} STB` : dash} />
+          <Stat info={I("wip")} active={active} onInfo={toggle} value={ip ? `${nf(ip.wipStb)} STB` : dash} />
+          <Stat info={I("gip")} active={active} onInfo={toggle} value={ip ? `${nf(ip.gipScf / 1e8, 3)} × 10⁸ scf` : dash} />
         </div>
       </section>
 

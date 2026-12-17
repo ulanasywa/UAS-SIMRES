@@ -6,7 +6,26 @@ import type { CodeBlock, InfoEntry } from "./gridInfo";
  */
 const f = (v: number, sig = 6) =>
   Number.isFinite(v) ? v.toLocaleString("id-ID", { maximumSignificantDigits: sig }) : "-";
-const NEED_RUN = "Jalankan simulasi (tombol ▶) untuk mengisi angka ini.";
+
+/** Perkiraan jadwal Δt bila semua langkah berhasil; meniru aturan naik/potong di simulate.py. */
+export function timeSchedule(p: { dtInitDay: number; dtMinDay: number; dtMaxDay: number; tEndDay: number; fGrow: number }) {
+  const { dtInitDay, dtMinDay, dtMaxDay, tEndDay, fGrow } = p;
+  if (!(tEndDay > 0 && dtInitDay > 0 && dtMaxDay > 0)) return null;
+  let t = 0;
+  let dt = Math.min(dtInitDay, dtMaxDay, tEndDay);
+  let n = 0;
+  let reachT: number | null = null;
+  let reachStep: number | null = null;
+  while (t < tEndDay - 1e-12 && n < 1_000_000) {
+    n += 1;
+    if (reachT == null && dt >= dtMaxDay * (1 - 1e-9)) { reachT = t; reachStep = n; }
+    dt = Math.min(dt, tEndDay - t);
+    t += dt;
+    dt = Math.min(fGrow * dt, dtMaxDay, tEndDay - t);
+    if (dt < dtMinDay && t < tEndDay - 1e-12) dt = dtMinDay;
+  }
+  return { steps: n, meanDt: tEndDay / n, reachT, reachStep };
+}
 
 const GROW: CodeBlock = {
   label: "simulate.py · simulate",
@@ -133,64 +152,53 @@ export const TIME_INFO: InfoEntry[] = [
     live: (p) => `Δt ${f(p.dtMaxDay)} → ${f(p.dtMaxDay * p.fCut)} → ${f(p.dtMaxDay * p.fCut * p.fCut)} …`,
   },
   {
-    key: "accepted",
-    symbol: "ok",
-    title: "Step diterima",
-    what: "Jumlah langkah waktu yang berhasil dihitung dan dipakai.",
-    code: [
-      {
-        label: "simulate.py · _make_summary",
-        lang: "py",
-        src: `accepted = sum(1 for s in steps if s.accepted)`,
-        hl: [1],
-      },
-    ],
+    key: "estSteps",
+    symbol: "Σ langkah",
+    title: "Perkiraan jumlah langkah",
+    what: "Banyak langkah waktu bila semua langkah berhasil (tanpa penolakan), dihitung dari Δt awal, faktor naik, Δt maksimum, dan t_end.",
+    code: [{ ...GROW, hl: [1] }],
     how: [
-      "Setiap langkah dicatat di daftar steps dengan penanda accepted.",
-      "Jumlah yang bernilai True adalah step diterima; ini sama dengan jumlah titik waktu di hasil.",
+      "Δt dimulai dari Δt awal, lalu tiap langkah dikali faktor naik sampai tertahan di Δt maksimum.",
+      "Langkah terakhir dipotong supaya berhenti tepat di t_end.",
+      "Angka ini batas bawah: tiap penolakan Newton menambah langkah karena Δt dipotong lalu diulang.",
     ],
-    live: (_p, r) => (r ? `${f(r.summary.acceptedSteps)} langkah diterima` : NEED_RUN),
+    live: (p) => {
+      const sc = timeSchedule(p);
+      return sc ? `≈ ${f(sc.steps)} langkah untuk ${f(p.tEndDay)} hari` : "Input waktu belum valid.";
+    },
   },
   {
-    key: "rejected",
-    symbol: "gagal",
-    title: "Step ditolak",
-    what: "Jumlah langkah yang gagal konvergen lalu diulang dengan Δt lebih kecil.",
-    code: [
-      {
-        label: "simulate.py · _make_summary",
-        lang: "py",
-        src: `rejected = len(steps) - accepted`,
-        hl: [1],
-      },
-      { ...CUT, hl: [1, 3] },
-    ],
+    key: "estReach",
+    symbol: "t(Δt max)",
+    title: "Δt mencapai maksimum",
+    unit: "hari",
+    what: "Waktu simulasi saat Δt pertama kali menyentuh Δt maksimum. Sesudah itu langkah konstan.",
+    code: [{ ...GROW, hl: [1] }],
     how: [
-      "Step ditolak = semua langkah yang dicatat dikurangi yang diterima.",
-      "Angka 0 berarti Δt dan faktor naik sudah aman. Banyak penolakan berarti faktor naik terlalu agresif atau Δt awal terlalu besar.",
+      "Δt naik geometris dengan faktor naik, jadi cepat atau lambatnya ditentukan faktor itu.",
+      "Bila faktor naik ≤ 1 dan Δt awal di bawah Δt maksimum, Δt tidak pernah mencapainya.",
     ],
-    live: (_p, r) => (r ? `${f(r.summary.rejectedSteps)} langkah ditolak` : NEED_RUN),
+    live: (p) => {
+      const sc = timeSchedule(p);
+      if (!sc) return "Input waktu belum valid.";
+      return sc.reachT == null ? "Tidak tercapai dalam waktu simulasi" : `Langkah #${f(sc.reachStep ?? 0)} pada t = ${f(sc.reachT)} hari`;
+    },
   },
   {
-    key: "newton",
-    symbol: "Newton",
-    title: "Iterasi Newton rata-rata",
-    unit: "iterasi",
-    what: "Rata-rata iterasi Newton per langkah yang diterima. Makin kecil, Δt makin nyaman.",
-    code: [
-      {
-        label: "simulate.py · _make_summary",
-        lang: "py",
-        src: `iters = [s.newton_iter for s in steps if s.accepted]
-mean_it = sum(iters) / len(iters) if iters else 0.0`,
-        hl: [2],
-      },
-    ],
+    key: "estMean",
+    symbol: "Δt rata2",
+    title: "Δt rata-rata",
+    unit: "hari",
+    what: "Waktu simulasi dibagi perkiraan jumlah langkah. Gambaran kasar seberapa besar langkah yang dipakai.",
+    code: [{ ...GROW, hl: [1] }],
     how: [
-      "Jumlah iterasi Newton tiap langkah diterima dikumpulkan, lalu dirata-rata.",
-      "Rata-rata tinggi (mendekati batas iterasi) adalah tanda Δt terlalu besar untuk langkah itu.",
+      "Dihitung dari jadwal Δt yang sama dengan perkiraan jumlah langkah.",
+      "Makin dekat ke Δt maksimum, makin sedikit langkah dan makin cepat run selesai.",
     ],
-    live: (_p, r) => (r ? `rata-rata ${f(r.summary.meanNewtonIter, 3)} iterasi` : NEED_RUN),
+    live: (p) => {
+      const sc = timeSchedule(p);
+      return sc ? `${f(sc.meanDt, 4)} hari per langkah` : "Input waktu belum valid.";
+    },
   },
 ];
 

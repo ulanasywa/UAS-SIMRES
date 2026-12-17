@@ -11,6 +11,7 @@ batas fasa, jadi residual tidak melompat; Newton melanjutkan dengan variabel ket
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -32,6 +33,8 @@ class NewtonOut:
     reason: str
     logs: list[IterLog] = field(default_factory=list)
     lin_iter: int = 0
+    # waktu dinding (ms) per tahap selama langkah ini: residual, jacobian, factor, solve, check, update, log, total
+    timing: dict[str, float] = field(default_factory=dict)
 
 
 def inf_norm(v: np.ndarray) -> float:
@@ -66,16 +69,65 @@ def update_state(model: Model, x: np.ndarray, dx: np.ndarray, sat: np.ndarray) -
     return out, new_sat
 
 
-def newton_step(model: Model, xn: np.ndarray, satn: np.ndarray, dt: float) -> NewtonOut:
-    """Selesaikan R(x) = 0 untuk satu dt dengan Newton-Raphson, tebakan awal = keadaan awal langkah."""
+TIMING_KEYS = ("residual", "jacobian", "factor", "solve", "check", "update", "log")
+
+
+WORST_PER_PHASE = 10  # sel terbesar per fasa yang dicatat (gabungan tiga fasa, tanpa duplikat)
+
+
+def _worst(e: np.ndarray, tol: float) -> tuple[list[list[float]], int]:
+    """Sel dengan residual terbesar dari matriks (n, 3) = [oil, air, gas], dan jumlah sel di atas toleransi."""
+    m = e.max(axis=1)
+    n_over = int((m > tol).sum())
+    keep: set[int] = set()
+    kk = min(WORST_PER_PHASE, e.shape[0])
+    for ph in range(3):
+        keep.update(int(i) for i in np.argpartition(e[:, ph], -kk)[-kk:])
+    rows = [[float(i)] + [float("%.4g" % v) for v in e[i]] for i in sorted(keep, key=lambda i: -m[i])]
+    return rows, n_over
+
+
+def newton_step(model: Model, xn: np.ndarray, satn: np.ndarray, dt: float, record_cells: bool = False, record_worst: bool = False) -> NewtonOut:
+    """Selesaikan R(x) = 0 untuk satu dt dengan Newton-Raphson, tebakan awal = keadaan awal langkah.
+
+    Waktu tiap tahap dicatat di `NewtonOut.timing` (ms) untuk halaman Biaya komputasi; tidak mengubah hasil.
+    """
+    tm = {k: 0.0 for k in TIMING_KEYS}
+    t0 = time.perf_counter()
+    out = _newton_step(model, xn, satn, dt, record_cells, record_worst, tm)
+    tm["total"] = time.perf_counter() - t0
+    out.timing = {k: round(v * 1000.0, 4) for k, v in tm.items()}
+    return out
+
+
+def _newton_step(model: Model, xn: np.ndarray, satn: np.ndarray, dt: float, record_cells: bool, record_worst: bool, tm: dict[str, float]) -> NewtonOut:
+    pc = time.perf_counter
     cfg = model.cfg
     an = model.inventory(xn, satn)  # isi sel di awal langkah
 
     x = xn.copy()
     sat = satn.copy()
+    t0 = pc()
     r = model.residual(x, sat, an, dt)
     eta = model.resid_error(r, x, sat, dt)
-    logs: list[IterLog] = [IterLog(iter=0, eta_r=eta, alpha=0.0, max_dp=0.0, max_ds=0.0)]  # iter 0 = residual awal
+    tm["residual"] += pc() - t0
+
+    # catatan residual per sel: semua sel (grid kecil) atau hanya yang terbesar (grid besar); 4 angka signifikan
+    # cukup untuk tabel dan menjaga ukuran JSON
+    def snap() -> dict:
+        if not (record_cells or record_worst):
+            return {}
+        t1 = pc()
+        e = model.resid_cells(r, x, sat, dt)
+        d: dict = {"n_over": int((e.max(axis=1) > cfg.tol_res).sum())}
+        if record_cells:
+            d["cells"] = np.array(["%.4g" % q for q in e.ravel()], dtype=float).tolist()
+        else:
+            d["worst"], _ = _worst(e, cfg.tol_res)
+        tm["log"] += pc() - t1
+        return d
+
+    logs: list[IterLog] = [IterLog(iter=0, eta_r=eta, alpha=0.0, max_dp=0.0, max_ds=0.0, **snap())]  # iter 0 = residual awal
     lin_total = 0
     k = 0
 
@@ -86,18 +138,30 @@ def newton_step(model: Model, xn: np.ndarray, satn: np.ndarray, dt: float) -> Ne
             return NewtonOut(False, x, sat, k, eta, "batas iterasi Newton", logs, lin_iter=lin_total)
         k += 1
 
+        t0 = pc()
         j = model.jacobian(x, sat, an, dt, r)  # Langkah 4: perturbasi numerik
+        tm["jacobian"] += pc() - t0
+        t0 = pc()
         orig = j.copy()
+        tm["check"] += pc() - t0
         # penskalaan baris: persamaan gas (scf/hari) jauh lebih besar daripada minyak; dx tidak berubah
+        t0 = pc()
         scales = j.row_abs_max()
         j.scale_rows(scales)
         rhs = -r / scales
         if cfg.linear_solver == "direct":
-            if not j.factor():
-                return NewtonOut(False, x, sat, k - 1, eta, "faktorisasi LU pita gagal (pivot nol)", logs, lin_iter=lin_total)
+            ok = j.factor()
+            tm["factor"] += pc() - t0
+            if not ok:
+                return NewtonOut(False, x, sat, k - 1, eta, "faktorisasi banded LU gagal (pivot nol)", logs, lin_iter=lin_total)
+            t0 = pc()
             dx = j.solve_factored(rhs)
+            tm["solve"] += pc() - t0
         else:
+            tm["factor"] += pc() - t0
+            t0 = pc()
             sol = solve_iterative(j, rhs, cfg.linear_solver, cfg.tol_linear, cfg.linear_max_iter, cfg.linear_restart)
+            tm["solve"] += pc() - t0
             lin_total += sol.iters
             if not sol.converged:
                 return NewtonOut(False, x, sat, k - 1, eta, f"solver iteratif tidak konvergen ({sol.rel_res:.2e})", logs, lin_iter=lin_total)
@@ -106,22 +170,28 @@ def newton_step(model: Model, xn: np.ndarray, satn: np.ndarray, dt: float) -> Ne
             return NewtonOut(False, x, sat, k - 1, eta, "dx tidak finite", logs, lin_iter=lin_total)
 
         # cek residual linear pada matriks asli (belum diskala)
+        t0 = pc()
         e_lin = float(np.abs(orig.matvec(dx) + r).max()) / (orig.inf_norm() * inf_norm(dx) + inf_norm(r) + 1e-30)
+        tm["check"] += pc() - t0
         if e_lin > max(cfg.tol_linear, 1e-9):
             return NewtonOut(False, x, sat, k - 1, eta, f"residual linear {e_lin:.2e}", logs, lin_iter=lin_total)
 
+        t0 = pc()
         sg_old = model.sg_of(x, sat)
         x_new, sat_new = update_state(model, x, dx, sat)  # Langkah 5 + perpindahan fasa; properti dihitung ulang di residual()
         step = x_new - x
         dsg = model.sg_of(x_new, sat_new) - sg_old
         x, sat = x_new, sat_new
+        tm["update"] += pc() - t0
+        t0 = pc()
         r = model.residual(x, sat, an, dt)
         eta = model.resid_error(r, x, sat, dt)
+        tm["residual"] += pc() - t0
         if not np.isfinite(eta):
             return NewtonOut(False, x, sat, k, eta, "residual tidak finite", logs, lin_iter=lin_total)
         logs.append(IterLog(iter=k, eta_r=eta, alpha=1.0,
                             max_dp=inf_norm(step[0::3]),
-                            max_ds=float(np.maximum(np.abs(step[1::3]), np.abs(dsg)).max())))
+                            max_ds=float(np.maximum(np.abs(step[1::3]), np.abs(dsg)).max()), **snap()))
 
 
 def _check_step_limits(model, xn, satn, x, sat, k, eta, reason, logs, lin_total) -> NewtonOut:

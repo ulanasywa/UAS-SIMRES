@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import type { SimParams, SimResult } from "../types";
-import { TIME_BY_KEY, TIME_INFO } from "../timeInfo";
+import { TIME_BY_KEY, TIME_INFO, timeSchedule } from "../timeInfo";
 import { Field, InfoDrawer, NumInput, Stat } from "./FormKit";
 import "../gridform.css";
 
@@ -26,7 +26,7 @@ export default function TimeForm({
     });
   const set = (key: keyof SimParams) => (v: number) => setParams((p) => ({ ...p, [key]: v }));
   const entry = active ? TIME_BY_KEY[active] : null;
-  const s = result?.summary;
+  const sc = timeSchedule(params);
   const dash = "–";
 
   return (
@@ -71,13 +71,13 @@ export default function TimeForm({
 
       <section className="gf-section gf-summary">
         <header>
-          <h3>Hasil run</h3>
-          <p>{result ? "Dari simulasi terakhir." : "Muncul setelah simulasi dijalankan."}</p>
+          <h3>Perkiraan jadwal</h3>
+          <p>Dihitung dari input di atas, tanpa perlu menjalankan simulasi.</p>
         </header>
         <div className="gf-stats">
-          <Stat info={I("accepted")} active={active} onInfo={toggle} value={s ? nf(s.acceptedSteps) : dash} />
-          <Stat info={I("rejected")} active={active} onInfo={toggle} value={s ? nf(s.rejectedSteps) : dash} />
-          <Stat info={I("newton")} active={active} onInfo={toggle} value={s ? nf(s.meanNewtonIter, 2) : dash} />
+          <Stat info={I("estSteps")} active={active} onInfo={toggle} value={sc ? `≈ ${nf(sc.steps)}` : dash} />
+          <Stat info={I("estReach")} active={active} onInfo={toggle} value={sc ? (sc.reachT == null ? "tidak tercapai" : `${nf(sc.reachT, 1)} hari`) : dash} />
+          <Stat info={I("estMean")} active={active} onInfo={toggle} value={sc ? `${nf(sc.meanDt, 2)} hari` : dash} />
         </div>
       </section>
 

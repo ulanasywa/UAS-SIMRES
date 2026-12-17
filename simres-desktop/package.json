@@ -4,7 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "gen:src": "node scripts/gen-source-map.mjs",
+    "predev": "node scripts/gen-source-map.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/gen-source-map.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri"

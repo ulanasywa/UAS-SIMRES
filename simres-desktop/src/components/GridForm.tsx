@@ -69,7 +69,7 @@ export default function GridForm({
         <section className="gf-section">
           <header>
             <h3>Ukuran grid</h3>
-            <p>Jumlah sel, ukuran sel, dan tebal.</p>
+            <p>Jumlah sel dan ukuran sel.</p>
           </header>
           <div className="gf-fields">
             <Field info={I("nx")} active={active} onInfo={toggle}>
@@ -84,35 +84,26 @@ export default function GridForm({
             <Field info={I("dy")} active={active} onInfo={toggle}>
               <NumInput label="Δy" value={params.dyFt} step={10} unit="ft" onChange={set("dyFt")} />
             </Field>
-            <Field info={I("h")} active={active} onInfo={toggle} wide>
-              <NumInput label="Ketebalan h" value={params.hFt} step={5} unit="ft" onChange={set("hFt")} />
-            </Field>
           </div>
         </section>
 
         <section className="gf-section">
           <header>
             <h3>Batuan reservoir</h3>
-            <p>Porositas, kompresibilitas, dan permeabilitas.</p>
+            <p>Porositas, tebal, kompresibilitas, dan permeabilitas.</p>
           </header>
           <div className="gf-fields">
             <Field info={I("phi")} active={active} onInfo={toggle}>
               <NumInput label="Porositas referensi" value={params.phiRef} step={0.01} onChange={set("phiRef")} />
             </Field>
-            <Field info={I("pref")} active={active} onInfo={toggle}>
-              <NumInput label="Tekanan referensi" value={params.pRefPsia} step={100} unit="psia" onChange={set("pRefPsia")} />
+            <Field info={I("h")} active={active} onInfo={toggle}>
+              <NumInput label="Ketebalan h" value={params.hFt} step={5} unit="ft" onChange={set("hFt")} />
             </Field>
             <Field info={I("cr")} active={active} onInfo={toggle}>
               <NumInput label="Kompresibilitas batuan" value={params.crPsiInv} step={1e-6} unit="1/psi" onChange={set("crPsiInv")} />
             </Field>
             <Field info={I("k")} active={active} onInfo={toggle}>
               <NumInput label="Permeabilitas" value={params.kMd} step={10} unit="mD" onChange={set("kMd")} />
-            </Field>
-            <Field info={I("pv")} active={active} onInfo={toggle} wide>
-              <div className="gf-input ro" aria-label="Volume pori per sel">
-                <span className="gf-val">{nf((params.dxFt * params.dyFt * params.hFt * params.phiRef) / 5.614583)}</span>
-                <span className="gf-unit">rb</span>
-              </div>
             </Field>
           </div>
         </section>

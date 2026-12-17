@@ -75,7 +75,7 @@ export interface UnderRow {
  * dan kompresibilitas sheet REF:
  *   Bo(p) = Bo(Pb) exp[-c_o (p - Pb)],  Bw(p) = Bw(Pb) exp[-c_w (p - Pb)],  Rso = Rso(Pb),  mu_o = mu_o(Pb).
  */
-export function underRows(rows: PvtRow[] = PVT_SAT, pb: number = REF.PB): UnderRow[] {
+export function underRows(rows: PvtRow[] = PVT_SAT, pb: number = REF.PB, co: number = REF.COREF, cw: number = REF.CWREF): UnderRow[] {
   if (rows.length < 2) return [];
   const bob = interp(rows, pb, "bo");
   const rsb = interp(rows, pb, "rso");
@@ -85,10 +85,10 @@ export function underRows(rows: PvtRow[] = PVT_SAT, pb: number = REF.PB): UnderR
   const ps = [pb, ...[5014.7, 6014.7, 7014.7, 8014.7, 9014.7].filter((p) => p > pb)];
   return ps.map((p) => ({
     p,
-    bo: bob * Math.exp(-REF.COREF * (p - pb)),
+    bo: bob * Math.exp(-co * (p - pb)),
     muo: muob,
     rso: rsb,
-    bw: bwb * Math.exp(-REF.CWREF * (p - pb)),
+    bw: bwb * Math.exp(-cw * (p - pb)),
     muw,
   }));
 }

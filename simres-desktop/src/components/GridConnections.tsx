@@ -18,10 +18,41 @@ const FIELDS: { id: Field; label: string; palette: string }[] = [
 ];
 
 /**
- * Jaringan semua blok dan semua koneksi pada satu waktu. Tiap blok membawa tiga unknown [p, Sw, Sg]
+ * Jaringan semua blok dan semua koneksi pada satu waktu. Tiap blok membawa tiga variabel [p, Sw, Sg]
  * (So = 1 − Sw − Sg) yang diselesaikan serempak oleh Newton (fully implicit). Panah di koneksi
- * menunjukkan arah beda tekanan: dari blok hulu (p lebih tinggi) ke hilir.
+ * menunjukkan arah beda tekanan: dari blok initial (p lebih tinggi) ke final.
  */
+/** Panah penghubung tetangga ke blok tengah: arah = arah aliran, tebal = |T·Δp|. */
+function Link({ area, lab, ok, f, maxF }: { area: string; lab: string; ok: boolean; f: number; maxF: number }) {
+  const vertical = lab === "Atas" || lab === "Bawah";
+  const still = !ok || Math.abs(f) < 1e-9;
+  const into = f < 0;
+  // arah panah dalam sumbu layar: +1 = ke kanan/bawah, -1 = ke kiri/atas
+  const toward = lab === "Kiri" || lab === "Atas" ? 1 : -1; // menuju blok tengah
+  const dir = into ? toward : -toward;
+  const w = 2 + 3.5 * (Math.abs(f) / maxF);
+  const col = still ? "#c9ced8" : into ? "#15803d" : "#b45309";
+  const L = 30;
+  const c = 15;
+  const h = 6 + w; // kepala panah
+  const x1 = dir > 0 ? 3 : L - 3;
+  const x2 = dir > 0 ? L - 3 : 3;
+  const hx = x2 - dir * h * 0.9;
+  const line = (
+    <>
+      <line x1={x1} y1={c} x2={still ? L - 3 : hx} y2={c} stroke={col} strokeWidth={still ? 1.6 : w} strokeLinecap="round" strokeDasharray={still ? "3 3" : undefined} transform="" />
+      {!still ? <polygon points={`${x2},${c} ${hx},${c - h * 0.7} ${hx},${c + h * 0.7}`} fill={col} /> : null}
+    </>
+  );
+  return (
+    <div className="gc-link" style={{ gridArea: area }} aria-hidden="true">
+      <svg viewBox={`0 0 ${L} ${L}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style={vertical ? { transform: "rotate(90deg)" } : undefined}>
+        {line}
+      </svg>
+    </div>
+  );
+}
+
 export default function GridConnections({ result, params }: { result: SimResult; params: SimParams }) {
   const { nx, ny } = result;
   const n = nx * ny;
@@ -60,7 +91,7 @@ export default function GridConnections({ result, params }: { result: SimResult;
   const maxPot = Math.max(1e-12, ...flow.map((f) => f.pot));
 
   // tampilan
-  const cs = clamp(Math.floor(560 / Math.max(nx, ny)), 22, 100);
+  const cs = clamp(Math.floor(860 / Math.max(nx, ny)), 22, 170);
   const pad = 14;
   const W = nx * cs + 2 * pad;
   const H = ny * cs + 2 * pad;
@@ -69,13 +100,13 @@ export default function GridConnections({ result, params }: { result: SimResult;
     const j = Math.floor(idx / nx);
     return { x: pad + (i + 0.5) * cs, y: pad + (ny - 1 - j + 0.5) * cs }; // j = 1 di bawah
   };
-  const box = cs * 0.78;
+  const box = cs * 0.7; // celah 30% antar kotak untuk garis dan panah
   const palette = FIELDS.find((f) => f.id === field)?.palette ?? "p";
   const series = field === "all" ? p : vals[field];
   const lo = Math.min(...series);
   const hi = Math.max(...series);
   const norm = (v: number) => (hi - lo < 1e-12 ? 0.5 : (v - lo) / (hi - lo));
-  const showAll = field === "all" && cs >= 70;
+  const showAll = field === "all" && cs >= 60;
 
   const t = result.times[ti];
   const stepHere = result.steps.find((s) => s.accepted && Math.abs(s.tDay - t) < 1e-9);
@@ -105,23 +136,35 @@ export default function GridConnections({ result, params }: { result: SimResult;
 
       <div className="gc-main">
         <div className="gc-left">
-          <svg className="gc-svg" viewBox={`0 0 ${W} ${H}`} style={{ maxWidth: `min(${W}px, calc((100vh - 330px) * ${(W / H).toFixed(4)}))` }} role="group" aria-label="Jaringan blok dan koneksi">
+          <svg className="gc-svg" viewBox={`0 0 ${W} ${H}`} style={{ maxWidth: `min(100%, calc((100vh - 230px) * ${(W / H).toFixed(4)}))` }} role="group" aria-label="Jaringan blok dan koneksi">
             <defs>
-              <marker id="gc-arrow" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse">
-                <path d="M0 0L10 5L0 10z" fill="#111" />
-              </marker>
+              <filter id="gc-shadow" x="-20%" y="-20%" width="140%" height="150%">
+                <feDropShadow dx="0" dy="1.5" stdDeviation="2" floodColor="#0f172a" floodOpacity="0.13" />
+              </filter>
             </defs>
             {flow.map((f, k) => {
-              const a = ctr(f.up);
-              const b = ctr(f.down);
-              const w = 1.5 + 4.5 * (f.pot / maxPot);
-              const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+              const A = ctr(f.up);
+              const B = ctr(f.down);
+              const q = f.pot / maxPot;
+              const w = 1.4 + 2.4 * q;
               const moving = f.pot > 1e-9;
+              const dx = B.x - A.x;
+              const dy = B.y - A.y;
+              const len = Math.hypot(dx, dy) || 1;
+              const ux = dx / len;
+              const uy = dy / len;
+              const mid = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 };
+              const hs = clamp(cs * 0.045, 4, 7) + 2.5 * q; // ukuran kepala panah, kecil agar muat di celah
+              const tip = { x: mid.x + ux * hs, y: mid.y + uy * hs };
+              const base = { x: mid.x - ux * hs, y: mid.y - uy * hs };
+              const nxp = -uy * hs * 0.85;
+              const nyp = ux * hs * 0.85;
+              const col = moving ? "#111" : "#d3d8e0";
               return (
                 <g key={k}>
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={moving ? "#111" : "#c9ced8"} strokeWidth={moving ? w : 1.5} strokeLinecap="round" opacity={0.85} />
+                  <line x1={A.x} y1={A.y} x2={B.x} y2={B.y} stroke={col} strokeWidth={moving ? w : 1.4} strokeLinecap="round" opacity={moving ? 0.85 : 1} />
                   {moving ? (
-                    <line x1={mid.x - (b.x - a.x) * 0.08} y1={mid.y - (b.y - a.y) * 0.08} x2={mid.x + (b.x - a.x) * 0.08} y2={mid.y + (b.y - a.y) * 0.08} stroke="#111" strokeWidth={w} markerEnd="url(#gc-arrow)" />
+                    <polygon points={`${tip.x},${tip.y} ${base.x + nxp},${base.y + nyp} ${base.x - nxp},${base.y - nyp}`} fill={col} />
                   ) : null}
                 </g>
               );
@@ -138,10 +181,12 @@ export default function GridConnections({ result, params }: { result: SimResult;
               const digits = field === "p" ? 1 : 4;
               return (
                 <g key={idx} onClick={() => setSel(idx)} style={{ cursor: "pointer" }}>
-                  <rect x={c.x - box / 2} y={c.y - box / 2} width={box} height={box} rx={Math.max(4, box * 0.12)} fill={fill} stroke={isSel ? "#111" : "#a9b0bd"} strokeWidth={isSel ? 3 : 1.2} />
+                  <rect x={c.x - box / 2} y={c.y - box / 2} width={box} height={box} rx={Math.max(4, box * 0.12)} fill={fill}
+                    stroke={isSel ? "#111" : field === "all" ? "#a9b0bd" : "rgba(15,23,42,.18)"} strokeWidth={isSel ? 3 : 1.2}
+                    filter="url(#gc-shadow)" />
                   {showAll ? (
-                    <g fontSize={clamp(box * 0.14, 8, 11)} fill={fg} textAnchor="middle" fontWeight="600">
-                      <text x={c.x} y={c.y - box * 0.27} fontSize={clamp(box * 0.13, 7, 10)} fill="#6b7280" fontWeight="500">{idx + 1}</text>
+                    <g fontSize={clamp(box * 0.125, 8, 14)} fill={fg} textAnchor="middle" fontWeight="600">
+                      <text x={c.x} y={c.y - box * 0.27} fontSize={clamp(box * 0.115, 7, 12)} fill="#6b7280" fontWeight="500">{idx + 1}</text>
                       <text x={c.x} y={c.y - box * 0.06}>p {nf(p[idx], 1)}</text>
                       <text x={c.x} y={c.y + box * 0.12}>Sw {nf(sw[idx], 4)}</text>
                       <text x={c.x} y={c.y + box * 0.30}>Sg {nf(sg[idx], 4)}</text>
@@ -166,59 +211,118 @@ export default function GridConnections({ result, params }: { result: SimResult;
             ) : (
               <span>kotak: nomor blok, p (psia), S<sub className="sym-sub">w</sub>, S<sub className="sym-sub">g</sub></span>
             )}
-            <span className="gc-arrow">→ panah: dari blok hulu (p tinggi) ke hilir, tebal ∝ |T·Δp|</span>
+            <span className="gc-arrow">→ panah: dari blok initial (p tinggi) ke final, tebal ∝ |T·Δp|</span>
           </div>
         </div>
 
         <div className="gc-right">
-          <section className="gc-card">
-            <h4>Fully implicit: semua unknown dikerjakan serempak</h4>
-            <p>
-              Tiap blok punya tiga unknown [<i>p</i>, <i>S</i><sub className="sym-sub">w</sub>, <i>S</i><sub className="sym-sub">g</sub>] (<i>S</i><sub className="sym-sub">o</sub> = 1 − <i>S</i><sub className="sym-sub">w</sub> − <i>S</i><sub className="sym-sub">g</sub>).
-              Seluruh <b>3N = {nf(3 * n)}</b> unknown di level n+1 dicari bersamaan lewat {nf(nx * ny + 2 * edges.length)} blok 3×3 Jacobian yang mengikuti {nf(edges.length)} koneksi pada jaringan, jadi saturasi dan tekanan saling terkopel, tidak dipisah seperti IMPES.
-            </p>
-            {stepHere ? (
-              <p className="gc-step">
-                Step {stepHere.step} ke t = {nf(t, 2)} hari: <b>{stepHere.newtonIter}</b> iterasi Newton, η<sub className="sym-sub">r</sub> = {stepHere.etaR.toExponential(2)}
-              </p>
-            ) : (
-              <p className="gc-step">t = 0: kondisi awal, belum ada iterasi Newton.</p>
-            )}
+          <section className="gc-card gc-hero">
+            <header>
+              <h4>Fully implicit</h4>
+            </header>
+            <div className="gc-kpis">
+              <div><b>{nf(3 * n)}</b><span>Unknown</span></div>
+              <div><b>{nf(nx * ny + 2 * edges.length)}</b><span>Jacobian</span></div>
+              <div><b>{nf(edges.length)}</b><span>Connectivity (intercell)</span></div>
+            </div>
+            <div className="gc-chips">
+              {stepHere ? (
+                <>
+                  <span>Step {stepHere.step}</span>
+                  <span>t = {nf(t, 2)} hari</span>
+                  <span><b>{stepHere.newtonIter}</b> iterasi Newton</span>
+                  <span>η<sub className="sym-sub">r</sub> = {stepHere.etaR.toExponential(2)}</span>
+                </>
+              ) : (
+                <span>t = 0, kondisi awal</span>
+              )}
+            </div>
           </section>
 
           <section className="gc-card">
-            <h4>Blok {sel + 1} <span>i = {(sel % nx) + 1}, j = {Math.floor(sel / nx) + 1}</span></h4>
+            <header>
+              <h4>Blok {sel + 1}</h4>
+              <span className="gc-tag">i = {(sel % nx) + 1}, j = {Math.floor(sel / nx) + 1}</span>
+            </header>
             <div className="gc-unk">
               <div><span>p</span><b>{nf(p[sel], 2)}</b><em>psia</em></div>
               <div><span><Sym>Sw</Sym></span><b>{nf(sw[sel], 5)}</b></div>
               <div><span><Sym>Sg</Sym></span><b>{nf(sg[sel], 5)}</b></div>
-              <div className="derived"><span><Sym>So</Sym></span><b>{nf(so[sel], 5)}</b><em>turunan</em></div>
+              <div title="Dihitung: So = 1 − Sw − Sg"><span><Sym>So</Sym></span><b>{nf(so[sel], 5)}</b></div>
             </div>
-            <ul className="gc-nb">
-              {nb.map((x) => {
+            <div className="gc-mix" role="img" aria-label="Komposisi pori blok">
+              <i style={{ flex: Math.max(0, sw[sel]), background: "#257de0" }} title={`Air ${nf(100 * sw[sel], 1)}%`} />
+              <i style={{ flex: Math.max(0, so[sel]), background: "#2f9e5b" }} title={`Oil ${nf(100 * so[sel], 1)}%`} />
+              <i style={{ flex: Math.max(0, sg[sel]), background: "#e5484d" }} title={`Gas ${nf(100 * sg[sel], 1)}%`} />
+            </div>
+            {(() => {
+              const fl = (lab: string, idx: number) => (lab === "Kiri" || lab === "Kanan" ? tx : ty) * (p[sel] - p[idx]);
+              const maxF = Math.max(1e-12, ...nb.filter((q) => q.ok).map((q) => Math.abs(fl(q.label, q.idx))));
+              const cell = (lab: "Atas" | "Kiri" | "Kanan" | "Bawah") => {
+                const x = nb.find((q) => q.label === lab)!;
+                const area = lab.toLowerCase();
+                const link = (
+                  <Link key={lab + "-l"} area={"l" + area} lab={lab} ok={x.ok} f={x.ok ? fl(lab, x.idx) : 0} maxF={maxF} />
+                );
                 if (!x.ok) {
-                  return (
-                    <li key={x.label} className="off">
-                      <span>{x.label}</span><span>batas luar, no-flow</span><span />
-                    </li>
-                  );
+                  return [
+                    <div key={lab} className={`gc-c gc-n off`} style={{ gridArea: area }}>
+                      <small>{lab}</small>
+                      <span>batas luar</span>
+                    </div>,
+                    link,
+                  ];
                 }
                 const dp = p[sel] - p[x.idx];
-                const t_ = x.label === "Kiri" || x.label === "Kanan" ? tx : ty;
-                const out = dp > 0;
-                return (
-                  <li key={x.label}>
-                    <span>{x.label}</span>
-                    <span>blok {x.idx + 1}</span>
-                    <span className="gc-dp">
-                      Δp = {nf(dp, 3)} <em>{Math.abs(dp) < 1e-9 ? "tanpa aliran" : out ? `→ keluar ke ${x.idx + 1}` : `← masuk dari ${x.idx + 1}`}</em>
-                      <small>T·Δp = {nf(t_ * dp, 3)}</small>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="gc-note">Hulu = blok dengan p lebih tinggi. Mobilitas λ dan fluks fasa dihitung di blok hulu itu pada tiap iterasi Newton.</p>
+                const still = Math.abs(dp) < 1e-9;
+                return [
+                  <div
+                    key={lab}
+                    className={`gc-c gc-n ${still ? "" : dp < 0 ? "in" : "out"}`}
+                    style={{ gridArea: area }}
+                    title={`Δp = p blok ${sel + 1} − p blok ${x.idx + 1}. ${still ? "Tanpa aliran." : dp < 0 ? "Fluida masuk ke blok ini." : "Fluida keluar dari blok ini."}`}
+                  >
+                    <small>{lab} · blok {x.idx + 1}</small>
+                    <b>{nf(dp, 3)}</b>
+                    <span>T·Δp {nf(fl(lab, x.idx), 3)}</span>
+                  </div>,
+                  link,
+                ];
+              };
+              return (
+                <div className="gc-cross" aria-label="Tetangga blok dan arah aliran">
+                  {cell("Atas")}
+                  {cell("Kiri")}
+                  <div className="gc-c gc-center" style={{ gridArea: "center" }}>
+                    <small>blok</small>
+                    <b>{sel + 1}</b>
+                  </div>
+                  {cell("Kanan")}
+                  {cell("Bawah")}
+                </div>
+              );
+            })()}
+            {(() => {
+              let inn = 0;
+              let out = 0;
+              for (const x of nb) {
+                if (!x.ok) continue;
+                const f = (x.label === "Kiri" || x.label === "Kanan" ? tx : ty) * (p[sel] - p[x.idx]);
+                if (f > 0) out += f;
+                else inn -= f;
+              }
+              const net = out - inn;
+              return (
+                <div className="gc-flow">
+                  <div className="in"><span>Masuk</span><b>{nf(inn, 3)}</b></div>
+                  <div className="out"><span>Keluar</span><b>{nf(out, 3)}</b></div>
+                  <div><span>Netto (keluar − masuk)</span><b>{net > 0 ? "+" : net < 0 ? "−" : ""}{nf(Math.abs(net), 3)}</b></div>
+                </div>
+              );
+            })()}
+            <p className="gc-note">
+              <i className="in" />masuk <i className="out" />keluar · Δp = p blok − p tetangga · tebal panah ∝ |T·Δp|
+            </p>
           </section>
         </div>
       </div>

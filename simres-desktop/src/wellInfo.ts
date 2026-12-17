@@ -43,7 +43,7 @@ elif wtype == "gas_injector":
 else:
     q = -rate
     qo[w] += q
-    if lam_o > TINY:  # air dan gas bebas mengikuti rasio mobilitas
+    if lam_o > TINY:  # air dan free gas mengikuti rasio mobilitas
         qw[w] += q * lam_w / lam_o
         qg[w] += q * lam_g / lam_o
     qg[w] += fl.rso * q`,
@@ -57,7 +57,7 @@ else:
       ],
       how: [
         "Produksi bertanda negatif, injeksi positif. Injektor air menambah qw, injektor gas menambah qg, produser mengurangi qo.",
-        "Produser oil juga ikut mengeluarkan air dan gas bebas sesuai rasio mobilitas (qw = qo·Mw/Mo, qg = qo·Mg/Mo) ditambah gas terlarut Rso × qo.",
+        "Produser oil juga ikut mengeluarkan air dan free gas sesuai rasio mobilitas (qw = qo·Mw/Mo, qg = qo·Mg/Mo) ditambah gas terlarut Rso × qo.",
         "Tipe selain tiga pilihan ini ditolak saat validasi; berlaku sama untuk semua sumur.",
       ],
       live: (p) => `${cur(p).name}: ${TYPE_LABEL[cur(p).type]}`,
@@ -66,7 +66,7 @@ else:
       key: "i",
       symbol: "i",
       title: "Posisi i",
-      what: "Nomor kolom blok sumur, dari 1 sampai Nx. Bisa juga diatur dengan menyeret maskot di tampilan 3D.",
+      what: "Nomor kolom blok sumur, dari 1 sampai Nx. Bisa juga diatur dengan menyeret sumur di tampilan 3D.",
       code: [
         {
           label: "model.py · Grid.__init__",

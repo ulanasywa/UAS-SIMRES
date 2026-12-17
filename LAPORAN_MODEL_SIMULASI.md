@@ -126,7 +126,7 @@ Jika konvergen, majukan $t$ dan simpan hasil; jika gagal, kembalikan state dan $
 | Tekanan rata-rata, 180 hari | 2.871,97 psia |
 | Produksi oil kumulatif | 18.000 STB |
 | Produksi gas kumulatif | $1{,}626 \times 10^{7}$ scf |
-| Galat neraca massa maksimum | oil $4{,}8 \times 10^{-10}$ %, gas $2{,}2 \times 10^{-9}$ % |
+| Galat Material Balance maksimum | oil $4{,}8 \times 10^{-10}$ %, gas $2{,}2 \times 10^{-9}$ % |
 
 ![Peta tekanan 5x5](simres2d/output/base_case_5x5_noflow/map_p.png)
 
@@ -148,7 +148,7 @@ sumur karena sumur hanya memproduksikan gas terlarut.
 | Tekanan blok sumur, 180 hari | 2.986,28 psia |
 | Tekanan rata-rata, 180 hari | 2.994,58 psia |
 | Produksi oil kumulatif | 18.000 STB |
-| Galat neraca massa maksimum | di bawah $7 \times 10^{-13}$ % |
+| Galat Material Balance maksimum | di bawah $7 \times 10^{-13}$ % |
 
 Dengan laju yang sama tetapi volume reservoir 25 kali lebih besar, penurunan
 tekanan hanya sekitar 13 psi dan pola penurunan berbentuk radial di sekitar sumur.
@@ -175,7 +175,7 @@ tekanan hanya sekitar 13 psi dan pola penurunan berbentuk radial di sekitar sumu
 
 - **Air praktis immobile** karena tabel SWOF dari xlsm hanya punya tiga baris dan $k_{rw} = 0$ sampai $S_w \approx 1$. Ini konsekuensi data, bukan kesalahan solver.
 - **Free gas tidak diproduksi** pada model sumur ini; hanya gas terlarut yang keluar bersama oil, sesuai PRD.
-- **Black oil saturated dan undersaturated**: $R_{sw} = 0$. Sel saturated memakai $S_g$ sebagai variabel ketiga dan tabel PVT jenuh terhadap $p$. Sel undersaturated ($p > P_b$, $S_g = 0$) memakai $R_{so}$ sebagai variabel ketiga, dengan $B_o(p) = B_o(P_{b,sel})\,e^{-c_o (p - P_{b,sel})}$, $\mu_o = \mu_o(P_{b,sel})$, dan $P_{b,sel}$ dari balikan tabel $R_{so}(p)$. Perpindahan fase per sel (primary variable switching): saturated ke undersaturated bila $S_g < 0$ setelah update Newton, undersaturated ke saturated bila $R_{so} > R_{so}^{sat}(p)$. Kedua formulasi berhimpit di batas fase ($S_g = 0$, $R_{so} = R_{so}^{sat}(p)$), sehingga neraca massa tidak melompat. Bila $p_0 > P_b$, semua sel mulai undersaturated dan $S_{g0}$ diabaikan.
+- **Black oil saturated dan undersaturated**: $R_{sw} = 0$. Sel saturated memakai $S_g$ sebagai variabel ketiga dan tabel PVT jenuh terhadap $p$. Sel undersaturated ($p > P_b$, $S_g = 0$) memakai $R_{so}$ sebagai variabel ketiga, dengan $B_o(p) = B_o(P_{b,sel})\,e^{-c_o (p - P_{b,sel})}$, $\mu_o = \mu_o(P_{b,sel})$, dan $P_{b,sel}$ dari balikan tabel $R_{so}(p)$. Perpindahan fase per sel (primary variable switching): saturated ke undersaturated bila $S_g < 0$ setelah update Newton, undersaturated ke saturated bila $R_{so} > R_{so}^{sat}(p)$. Kedua formulasi berhimpit di batas fase ($S_g = 0$, $R_{so} = R_{so}^{sat}(p)$), sehingga Material Balance tidak melompat. Bila $p_0 > P_b$, semua sel mulai undersaturated dan $S_{g0}$ diabaikan.
 - **Tanpa gravity dan kapiler**, sehingga tekanan ketiga fasa identik.
 
 ## 9. Cara menjalankan

@@ -1,9 +1,9 @@
-"""Matriks pita dengan half-bandwidth m (padanan struct `BandMatrix` di sim.rs).
+"""Banded matrix dengan half-bandwidth m (padanan struct `BandMatrix` di sim.rs).
 
-Jacobian grid lima titik hanya terisi di dalam pita |i - j| <= m, dengan m = 3*Nx + 2. Penyimpanan
+Jacobian grid lima titik hanya terisi di dalam band |i - j| <= m, dengan m = 3*Nx + 2. Penyimpanan
 di sini berupa array padat n x n supaya operasi per baris bisa divektorkan dengan numpy, tetapi
-algoritmanya tetap LU pita tanpa pivoting, persis seperti di Rust:
- - elemen di luar pita tidak pernah ditulis atau dibaca (selalu nol),
+algoritmanya tetap banded LU tanpa pivoting, persis seperti di Rust:
+ - elemen di luar band tidak pernah ditulis atau dibaca (selalu nol),
  - faktorisasi O(n * m^2), bukan O(n^3).
 """
 from __future__ import annotations
@@ -36,7 +36,7 @@ class BandMatrix:
             self.a[i, j] = v
 
     def set_column(self, rows: np.ndarray, col: int, values: np.ndarray) -> None:
-        """Isi beberapa baris sekaligus pada satu kolom; baris di luar pita diabaikan."""
+        """Isi beberapa baris sekaligus pada satu kolom; baris di luar band diabaikan."""
         keep = (col + self.m >= rows) & (col <= rows + self.m)
         self.a[rows[keep], col] = values[keep]
 
@@ -49,7 +49,7 @@ class BandMatrix:
         self.a /= s[:, None]
 
     def factor(self) -> bool:
-        """LU pita di tempat (L unit di bawah diagonal). False bila pivot nol atau tidak finite."""
+        """banded LU di tempat (L unit di bawah diagonal). False bila pivot nol atau tidak finite."""
         a, n, m = self.a, self.n, self.m
         for k in range(n):
             piv = a[k, k]

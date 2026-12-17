@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { rgbAt } from "./colors";
-import { buildWellMarker, disposeTree, type BlockGeo } from "../scene3d";
+import { addEnvironment, buildWellMarker, disposeTree, type BlockGeo } from "../scene3d";
+import { collectTickers } from "../wellModels";
 
 interface Props {
   values: number[];
@@ -11,16 +12,21 @@ interface Props {
   min: number;
   max: number;
   palette: string;
-  /** Semua sumur (i, j mulai dari 1); tiap sumur digambar sebagai maskot 3D sesuai tipenya. */
+  /** Semua sumur (i, j mulai dari 1); tiap sumur digambar sebagai model 3D sesuai tipenya (pumpjack atau Christmas tree). */
   wells: { i: number; j: number; type: string; name: string }[];
   thicknessScale: number;
   autoRotate: boolean;
   showGrid: boolean;
+  /** Sel terpilih (indeks i + nx·j, mulai dari 0). Bersama `onSelect`, sel bisa diklik di blok 3D. */
+  selected?: number | null;
+  /** Sel yang ikut ditandai (misalnya pasangan simetri sel terpilih). */
+  marked?: number[];
+  onSelect?: (k: number) => void;
 }
 
 /**
  * Blok reservoir 3D: balok dengan permukaan atas berwarna sesuai properti,
- * dinding samping bergradasi, grid sel, dan maskot 3D untuk tiap sumur (kucing, Doraemon, anjing polisi). Nilai diinterpolasi
+ * dinding samping bergradasi, grid sel, dan model 3D untuk tiap sumur (pumpjack, Christmas tree injeksi air dan gas). Nilai diinterpolasi
  * halus saat snapshot berubah, tanpa auto-loop atau partikel yang berdenyut.
  */
 export default function Reservoir3D(props: Props) {
@@ -34,6 +40,9 @@ export default function Reservoir3D(props: Props) {
   const thickRef = useRef(props.thicknessScale);
   const autoRef = useRef(props.autoRotate);
   const gridRef = useRef(props.showGrid);
+  const selRef = useRef<number | null>(props.selected ?? null);
+  const onSelectRef = useRef(props.onSelect);
+  const markedRef = useRef<number[]>(props.marked ?? []);
 
   useEffect(() => {
     targetRef.current = props.values;
@@ -43,6 +52,9 @@ export default function Reservoir3D(props: Props) {
     thickRef.current = props.thicknessScale;
     autoRef.current = props.autoRotate;
     gridRef.current = props.showGrid;
+    selRef.current = props.selected ?? null;
+    onSelectRef.current = props.onSelect;
+    markedRef.current = props.marked ?? [];
   }, [
     props.values,
     props.min,
@@ -51,6 +63,9 @@ export default function Reservoir3D(props: Props) {
     props.thicknessScale,
     props.autoRotate,
     props.showGrid,
+    props.selected,
+    props.marked,
+    props.onSelect,
   ]);
 
   useEffect(() => {
@@ -92,8 +107,12 @@ export default function Reservoir3D(props: Props) {
     const tgtY = blockH * 0.45;
     const R = Math.hypot(sizeX / 2, sizeY / 2, blockH / 2);
     const vFov = (camera.fov * Math.PI) / 180;
-    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
-    const fitDist = Math.min(30, (R / Math.sin(Math.min(vFov, hFov) / 2)) * 0.9);
+    // jarak agar seluruh balok muat untuk rasio kanvas `aspect`; dihitung ulang saat ukuran kanvas berubah
+    const fitDistFor = (aspect: number) => {
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+      return Math.min(31, (R / Math.sin(Math.min(vFov, hFov) / 2)) * 0.98);
+    };
+    const fitDist = fitDistFor(camera.aspect);
     const az = (38 * Math.PI) / 180;
     const elev = (34 * Math.PI) / 180;
     camera.position.set(
@@ -112,8 +131,12 @@ export default function Reservoir3D(props: Props) {
     controls.maxDistance = 32;
     controls.maxPolarAngle = Math.PI / 2.03;
     controls.enablePan = false;
+    // selama pengguna belum memutar atau zoom sendiri, kamera ikut menyesuaikan ukuran kanvas
+    let userMoved = false;
+    controls.addEventListener("start", () => { userMoved = true; });
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd4dc, 1.0));
+    const dropEnv = addEnvironment(scene, renderer, 0.8);
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(8, 14, 6);
     scene.add(key);
@@ -265,7 +288,36 @@ export default function Reservoir3D(props: Props) {
     );
     block.add(sideGrid);
 
-    // sumur: sel berwarna + maskot 3D + nama. Kelompok ini di luar `block` agar tidak ikut memipih saat skala tebal diubah;
+    // sel terpilih dan pasangannya diwarnai langsung (merah lembut), bukan ditinggikan
+    let shownSel = "";
+    const placeSelection = () => {
+      const sig = `${selRef.current}|${markedRef.current.join(",")}`;
+      if (sig === shownSel) return;
+      shownSel = sig;
+      applyColors();
+    };
+
+    // klik sel: pointer yang nyaris tidak bergeser dihitung klik (bukan orbit); sinar diuji ke permukaan atas
+    const ray = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    let down: { x: number; y: number } | null = null;
+    const dom = renderer.domElement;
+    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onUp = (e: PointerEvent) => {
+      const cb = onSelectRef.current;
+      if (!cb || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) { down = null; return; }
+      down = null;
+      const r = dom.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      block.updateMatrixWorld(true);
+      const hit = ray.intersectObject(topMesh, false)[0];
+      if (hit && hit.faceIndex != null) cb(Math.floor(hit.faceIndex / 2));
+    };
+    dom.addEventListener("pointerdown", onDown);
+    dom.addEventListener("pointerup", onUp);
+
+    // sumur: sel berwarna + model 3D + nama. Kelompok ini di luar `block` agar tidak ikut memipih saat skala tebal diubah;
     // tingginya mengikuti permukaan atas blok pada tiap frame.
     const geo: BlockGeo = {
       nx,
@@ -280,6 +332,7 @@ export default function Reservoir3D(props: Props) {
     const markers = new THREE.Group();
     for (const w of props.wells) markers.add(buildWellMarker(geo, w, { minScale: 0.62, label: true, labelScale: Math.max(0.9, 0.9 * Math.min(1.6, 5 / nx + 0.4)) }));
     scene.add(markers);
+    const tickers = collectTickers(markers); // pumpjack mengangguk, injeksi menampilkan aliran
 
     // ---------------------------------------------------------------- colors
     const scratch = new THREE.Color();
@@ -302,12 +355,30 @@ export default function Reservoir3D(props: Props) {
         arr[idx2 * 3 + 2] = scratch.b;
       };
 
+      // penanda: terpilih merah lembut, pasangan merah lebih muda; menimpa warna nilai
+      const selK = selRef.current;
+      const marks = new Set(markedRef.current);
+      const flat = (arr: Float32Array, idx2: number, hex: number, mul: number) => {
+        scratch.setHex(hex, THREE.SRGBColorSpace);
+        arr[idx2 * 3] = scratch.r * mul;
+        arr[idx2 * 3 + 1] = scratch.g * mul;
+        arr[idx2 * 3 + 2] = scratch.b * mul;
+      };
+      const mark = (k: number): number | null => (k === selK ? 0xe8606a : marks.has(k) ? 0xf4aaaa : null);
       for (let k = 0; k < count; k++) {
-        for (let v = 0; v < 4; v++) setCol(topColArr, 4 * k + v, cur[k]);
+        const m = mark(k);
+        for (let v = 0; v < 4; v++) {
+          if (m != null) flat(topColArr, 4 * k + v, m, 1);
+          else setCol(topColArr, 4 * k + v, cur[k]);
+        }
       }
       for (const sc of sideCells) {
         const val = cur[sc.k] ?? 0;
-        for (let v = 0; v < 4; v++) setCol(sideColArr, sc.start + v, val, v < 2 ? 1 : 0.72);
+        const m = mark(sc.k);
+        for (let v = 0; v < 4; v++) {
+          if (m != null) flat(sideColArr, sc.start + v, m, v < 2 ? 1 : 0.72);
+          else setCol(sideColArr, sc.start + v, val, v < 2 ? 1 : 0.72);
+        }
       }
       topColAttr.needsUpdate = true;
       sideColAttr.needsUpdate = true;
@@ -320,6 +391,7 @@ export default function Reservoir3D(props: Props) {
       raf = requestAnimationFrame(frame);
       controls.autoRotate = autoRef.current;
       controls.update();
+      placeSelection();
       topGrid.visible = gridRef.current;
       sideGrid.visible = gridRef.current;
 
@@ -342,6 +414,8 @@ export default function Reservoir3D(props: Props) {
       block.scale.y = curThick;
 
       markers.position.y = thick * (curThick - 1);
+      const tm = performance.now() / 1000;
+      for (const f of tickers) f(tm);
 
       renderer.render(scene, camera);
     };
@@ -354,12 +428,19 @@ export default function Reservoir3D(props: Props) {
         renderer.setSize(w, h, false);
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
+        if (!userMoved) {
+          const dir = camera.position.clone().sub(controls.target).normalize();
+          camera.position.copy(controls.target).addScaledVector(dir, fitDistFor(camera.aspect));
+        }
       }
     });
     ro.observe(el);
 
     return () => {
       cancelAnimationFrame(raf);
+      dropEnv();
+      dom.removeEventListener("pointerdown", onDown);
+      dom.removeEventListener("pointerup", onUp);
       ro.disconnect();
       controls.dispose();
       topGeom.dispose();
@@ -384,7 +465,6 @@ export default function Reservoir3D(props: Props) {
     <div className="three-stage">
       <div className="three-canvas" ref={boxRef} />
       {err ? <div className="three-error">{err}</div> : null}
-      <div className="three-hint">drag untuk orbit · scroll untuk zoom</div>
     </div>
   );
 }

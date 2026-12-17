@@ -71,7 +71,7 @@ export default function SolverForm({
           <p>Cara menyelesaikan sistem linear di tiap iterasi Newton.</p>
         </header>
         <div className="sv-cards" role="radiogroup" aria-label="Tipe solver linear">
-          {card("direct", "Direct Solver", "LU pita (banded) · eksak, sekali jalan", "direct")}
+          {card("direct", "Direct Solver", "LU", "direct")}
           {card("iterative", "Iterative Solver", "GMRES atau BiCGSTAB · preconditioner ILU(0)", "iterative")}
         </div>
       </section>
@@ -80,7 +80,7 @@ export default function SolverForm({
         <section className="gf-section">
           <header>
             <h3>{iterative ? "Metode iteratif" : "Metode"}</h3>
-            <p>{iterative ? "Algoritma Krylov dan batas iterasinya." : "LU pita tidak punya parameter selain toleransi."}</p>
+            <p>{iterative ? "Algoritma Krylov dan batas iterasinya." : "Banded LU tidak punya parameter selain toleransi."}</p>
           </header>
           <div className="gf-fields">
             {iterative ? (

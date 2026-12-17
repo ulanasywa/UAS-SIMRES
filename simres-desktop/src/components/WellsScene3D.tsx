@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
-  addLights, buildBlock, buildMascot, buildWellMarker, catScale, cellCenter, cellMarker, disposeTree,
+  addEnvironment, addLights, buildBlock, buildMascot, buildWellMarker, catScale, cellCenter, cellMarker, disposeTree,
   type BlockGeo,
 } from "../scene3d";
+import { collectTickers } from "../wellModels";
 
 export interface SceneWell {
   i: number; // 1-based
@@ -33,9 +34,9 @@ const FREE = 0x1f9d6b;
 const BUSY = 0xd23b3b;
 
 /**
- * Adegan 3D untuk menata sumur: sumur produksi berupa kucing 3D berekor tegak, injeksi air berupa Doraemon 3D, injeksi gas berupa anjing polisi 3D,
- * masing-masing di atas selnya. Klik maskot untuk memilih, seret untuk memindahkan ke sel lain (snap ke sel, sel terisi ditolak),
- * atau nyalakan mode tambah lalu klik sel kosong. Orbit kamera tetap aktif di luar maskot.
+ * Adegan 3D untuk menata sumur: sumur produksi berupa pumpjack beranimasi, injeksi air dan injeksi gas berupa wellhead Christmas tree
+ * (biru dan hijau), masing-masing di atas selnya. Klik sumur untuk memilih, seret untuk memindahkan ke sel lain (snap ke sel, sel terisi ditolak),
+ * atau nyalakan mode tambah lalu klik sel kosong. Orbit kamera tetap aktif di luar sumur.
  */
 export default function WellsScene3D(props: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -43,6 +44,7 @@ export default function WellsScene3D(props: Props) {
   const contentRef = useRef<THREE.Group | null>(null);
   const geoRef = useRef<BlockGeo | null>(null);
   const catsRef = useRef<THREE.Group[]>([]);
+  const tickersRef = useRef<((t: number) => void)[]>([]);
   const propsRef = useRef(props);
   propsRef.current = props;
   const [err, setErr] = useState<string | null>(null);
@@ -71,6 +73,7 @@ export default function WellsScene3D(props: Props) {
     const scene = new THREE.Scene();
     sceneRef.current = scene;
     addLights(scene);
+    const dropEnv = addEnvironment(scene, renderer, 0.8);
     const camera = new THREE.PerspectiveCamera(38, (el.clientWidth || 900) / (el.clientHeight || 460), 0.1, 200);
     camera.position.set(10, 11, 13);
 
@@ -86,7 +89,9 @@ export default function WellsScene3D(props: Props) {
 
     const overlay = new THREE.Group(); // sel hantu saat seret / hover mode tambah
     scene.add(overlay);
+    let ghostKey = "";
     const clearOverlay = () => {
+      ghostKey = "";
       for (const c of [...overlay.children]) {
         overlay.remove(c);
         disposeTree(c);
@@ -138,7 +143,7 @@ export default function WellsScene3D(props: Props) {
       if (e.button !== 0) return;
       const idx = catAt(e);
       if (idx !== null) {
-        controls.enabled = false; // matikan orbit selama menyeret maskot
+        controls.enabled = false; // matikan orbit selama menyeret sumur
         dom.setPointerCapture(e.pointerId);
         const w = propsRef.current.wells[idx];
         drag = { idx, moved: false, from: { i: w.i, j: w.j }, cell: { i: w.i, j: w.j } };
@@ -183,9 +188,12 @@ export default function WellsScene3D(props: Props) {
           const geo2 = geoRef.current;
           if (geo2) {
             const free = !occupied(c.i, c.j);
+            const key = `${c.i},${c.j},${propsRef.current.addType},${free}`;
+            if (key === ghostKey) return; // sel dan jenis sama: pratinjau tidak perlu dibangun ulang
             clearOverlay();
+            ghostKey = key;
             overlay.add(cellMarker(geo2, c.i, c.j, free ? FREE : BUSY, 0.45));
-            // pratinjau maskot di sel yang akan ditempati
+            // pratinjau sumur di sel yang akan ditempati
             if (free) {
               const ghost = buildMascot(propsRef.current.addType);
               ghost.traverse((o) => {
@@ -238,6 +246,8 @@ export default function WellsScene3D(props: Props) {
       raf = requestAnimationFrame(frame);
       controls.autoRotate = autoRef.current;
       controls.update();
+      const tm = performance.now() / 1000;
+      for (const f of tickersRef.current) f(tm);
       renderer.render(scene, camera);
     };
     frame();
@@ -255,6 +265,7 @@ export default function WellsScene3D(props: Props) {
 
     return () => {
       cancelAnimationFrame(raf);
+      dropEnv();
       ro.disconnect();
       dom.removeEventListener("pointerdown", onDown, true);
       dom.removeEventListener("pointermove", onMove);
@@ -302,6 +313,7 @@ export default function WellsScene3D(props: Props) {
       if (idx === props.selected) group.add(cellMarker(geo, w.i, w.j, 0x111111, 0.16)); // sel terpilih
     });
     catsRef.current = cats;
+    tickersRef.current = collectTickers(group);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.nx, props.ny, props.dxFt, props.dyFt, props.hFt, wellsKey, props.selected]);
 
@@ -317,7 +329,7 @@ export default function WellsScene3D(props: Props) {
         <div className="three-hint">
           {props.adding
             ? "klik sel kosong untuk menaruh sumur · Esc untuk batal"
-            : "klik maskot untuk memilih · seret untuk memindahkan · drag latar untuk orbit"}
+            : "klik sumur untuk memilih · seret untuk memindahkan · drag latar untuk orbit"}
         </div>
       </div>
     </div>
